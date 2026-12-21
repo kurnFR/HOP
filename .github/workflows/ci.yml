@@ -1,0 +1,36 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  shared-and-google:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Generated files are up to date
+        run: python tools/build.py --check
+      - name: Shared engine + Google Apps Script (simulated runtime) tests
+        run: node --test tests/*.test.js
+  professional:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: sbs, POSTGRES_PASSWORD: sbs, POSTGRES_DB: sbs_test }
+        ports: [ "5432:5432" ]
+        options: --health-cmd "pg_isready -U sbs" --health-interval 5s --health-retries 10
+    strategy:
+      matrix:
+        db: [ sqlite, postgres ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r apps/professional/backend/requirements-dev.txt
+      - name: API + golden parity tests (${{ matrix.db }})
+        working-directory: apps/professional/backend
+        env:
+          TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql://sbs:sbs@localhost:5432/sbs_test' || '' }}
+        run: python -m pytest -q tests

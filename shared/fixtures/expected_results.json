@@ -1,0 +1,150 @@
+{
+  "_note": "Hand-calculated expectations. Both editions (JS core and Python backend) must reproduce these exactly.",
+  "import": {
+    "year": 2026,
+    "rows": 6,
+    "nonDataRows": 1,
+    "rejected": 0,
+    "computedTotalBusiness": [
+      "006"
+    ],
+    "leadingZeroNumbers": [
+      "001",
+      "002"
+    ]
+  },
+  "invoiceEquivalents": {
+    "all": 5,
+    "done": 3
+  },
+  "period": {
+    "year": 2026,
+    "monthFrom": 3,
+    "monthTo": 4
+  },
+  "sales": {
+    "ANDI": {
+      "realization": 15000000,
+      "covered": 15000000,
+      "target": 30000000,
+      "achievement": 50
+    },
+    "BELLA": {
+      "realization": 17000000,
+      "covered": 5000000,
+      "target": 10000000,
+      "achievement": 50
+    },
+    "_team": {
+      "realization": 32000000,
+      "covered": 20000000,
+      "uncovered": 12000000,
+      "target": 40000000,
+      "achievement": 50
+    }
+  },
+  "ownership": {
+    "PT A": {
+      "realization": 900000000,
+      "target": 800000000,
+      "achievement": 112.5
+    },
+    "PT B": {
+      "realization": 300000000,
+      "target": null,
+      "achievement": null
+    }
+  },
+  "customer": {
+    "PT X": {
+      "realization": 800000000,
+      "target": null,
+      "achievement": null
+    },
+    "PT Y": {
+      "realization": 400000000,
+      "target": null,
+      "achievement": null
+    }
+  },
+  "effectiveFeeRateDone": 2.67,
+  "performanceRule": {
+    "8": "VERY GOOD",
+    "9": "GOOD",
+    "10": "AVERAGE HIGHEST",
+    "11": "UNDER PERFORMANCE"
+  },
+  "performanceMismatchRows": [
+    "005"
+  ],
+  "time": {
+    "_note": "Anchor APR 2026. March DONE: fee 20M, business 900M (rows 001-003). April DONE: row 006 only (fee 12M, computed business 300M). No 2025 data.",
+    "windows": {
+      "QTD_2026_05": [
+        202604,
+        202605
+      ],
+      "R3M_2026_02": [
+        202512,
+        202601,
+        202602
+      ],
+      "R12M_2026_04_prev_first": 202405,
+      "QTD_2026_05_prev": [
+        202601,
+        202602
+      ],
+      "R12M_2026_04_label": "MAY 2025–APR 2026"
+    },
+    "MONTH_prev": {
+      "label": "APR 2026",
+      "compareLabel": "MAR 2026",
+      "current": {
+        "business": 300000000,
+        "fee": 12000000,
+        "transactions": 3,
+        "invoiceEq": 3,
+        "doneCount": 1,
+        "salesAchievement": 0,
+        "feeRate": 4
+      },
+      "previous": {
+        "business": 900000000,
+        "fee": 20000000,
+        "transactions": 3,
+        "invoiceEq": 2,
+        "doneCount": 3,
+        "salesAchievement": 66.67,
+        "feeRate": 2.22
+      },
+      "change": {
+        "business": -66.67,
+        "fee": -40,
+        "transactions": 0,
+        "invoiceEq": 50,
+        "doneCount": -66.67,
+        "salesAchievement": -66.67,
+        "feeRate": 1.78
+      }
+    },
+    "MONTH_yoy": {
+      "compareLabel": "APR 2025",
+      "change": {
+        "business": null,
+        "fee": null,
+        "salesAchievement": null
+      }
+    },
+    "YTD_yoy": {
+      "label": "JAN–APR 2026",
+      "current": {
+        "fee": 32000000,
+        "business": 1200000000,
+        "invoiceEq": 5
+      },
+      "change": {
+        "fee": null
+      }
+    }
+  }
+}

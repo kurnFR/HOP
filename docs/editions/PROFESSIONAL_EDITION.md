@@ -1,6 +1,6 @@
 # Professional Edition | Living baseline
 
-> **Version:** 0.3.1 · **Updated:** 2026-12-11 · **Status:** Implemented and tested on SQLite; PostgreSQL/Docker path pending first CI run and staging deployment
+> **Version:** 0.3.1 · **Updated:** 2026-12-21 · **Status:** Tested on SQLite and PostgreSQL 16.2. Docker and staging deployment pending
 >
 > **Maintenance rule:** update this file, the shared docs and `CHANGELOG.md` with every feature, fix, configuration or decision change. Never mark tests as passed without evidence.
 
@@ -57,3 +57,4 @@ Browser ──HTTPS──► Caddy (TLS) ──► FastAPI (uvicorn)
 | 2026-12-11 | 0.2.0 | change | Frontend/ORM decisions changed (see §3) | n/a | Implemented |
 | 2026-12-11 | 0.3.0 | feature | Time intelligence + auto-play (shared UI); `GET /api/v1/dashboard/time`; Python mirror of time functions | 20 pytest + browser E2E; server/browser YoY parity on demo data | Implemented; PostgreSQL/Docker still pending |
 | 2026-12-11 | 0.3.1 | decision | Confirmed D8–D11 (MTD = as-of month; YTD = JAN→as-of vs same months last year; "no base"; default YTD vs LY). Python `time_window`/`compare_window` already follow these rules (covered by `test_time_windows_and_compare`) | Docs only; shared test added | Confirmed |
+| 2026-12-21 | 0.3.1 | integration | Restored the backend and fixed PostgreSQL migration persistence | 21 tests passed on each database and the local Chromium workflow passed | Live OAuth and Docker/Caddy pending |

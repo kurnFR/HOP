@@ -1,0 +1,216 @@
+/*
+ * Runs the real Google Edition API project (.gs files) inside a simulated Apps Script runtime.
+ * Mocks: SpreadsheetApp, PropertiesService, LockService, CacheService, UrlFetchApp, Utilities, Session, ContentService.
+ * This verifies storage mapping, token verification, RBAC wiring and error handling without a Google account.
+ * It does NOT replace the live G0 deployment test in docs/deploy/GOOGLE_DEPLOY.md.
+ */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+
+const API = path.join(__dirname, '..', 'apps', 'google', 'api-project');
+const FX = path.join(__dirname, '..', 'shared', 'fixtures');
+
+function makeRuntime(opts) {
+  const props = Object.assign({}, opts.props || {});
+  const books = {};
+  let n = 0;
+  function Sheet(name) {
+    this.name = name; this.data = [];
+  }
+  Sheet.prototype.getLastRow = function () { return this.data.length; };
+  Sheet.prototype.getMaxRows = function () { return 1000; };
+  Sheet.prototype.setFrozenRows = function () {};
+  Sheet.prototype.deleteRow = function (r) { this.data.splice(r - 1, 1); };
+  Sheet.prototype.getRange = function (r, c, nr, nc) {
+    const sh = this; nr = nr || 1; nc = nc || 1;
+    const rng = {
+      getValues() { const out = []; for (let i = 0; i < nr; i++) { const row = sh.data[r - 1 + i] || []; const o = []; for (let j = 0; j < nc; j++) o.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); out.push(o); } return out; },
+      setValues(v) {
+        for (let i = 0; i < nr; i++) {
+          while (sh.data.length < r + i) sh.data.push([]);
+          for (let j = 0; j < nc; j++) {
+            let val = v[i][j];
+            if (typeof val === 'string' && val.startsWith("'")) val = val.slice(1);          // apostrophe => literal text
+            else if (typeof val === 'string' && /^[=+\-@]/.test(val)) val = '#FORMULA!' + val; // would have become a formula
+            sh.data[r - 1 + i][c - 1 + j] = val;
+          }
+        }
+        return rng;
+      },
+      setNumberFormat() { return rng; }, setFontWeight() { return rng; }, setBackground() { return rng; }, setFontColor() { return rng; }
+    };
+    return rng;
+  };
+  function Book(id, name) { this.id = id; this.name = name; this.sheets = [new Sheet('Sheet1')]; }
+  Book.prototype.getSheetByName = function (nm) { return this.sheets.find(s => s.name === nm) || null; };
+  Book.prototype.insertSheet = function (nm) { const s = new Sheet(nm); this.sheets.push(s); return s; };
+  Book.prototype.getSheets = function () { return this.sheets; };
+  Book.prototype.deleteSheet = function (s) { this.sheets = this.sheets.filter(x => x !== s); };
+  Book.prototype.getId = function () { return this.id; };
+  Book.prototype.getUrl = function () { return 'https://docs.google.com/spreadsheets/d/' + this.id; };
+  Book.prototype.getName = function () { return this.name; };
+  Book.prototype.copy = function (nm) { return new Book('copy', nm); };
+
+  const session = { active: opts.owner, effective: opts.owner };
+  const tokens = opts.tokens || {};
+  const fetchLog = [];
+  const cache = {};
+  const ctx = {
+    console: { log() {}, error() {} },
+    SpreadsheetApp: {
+      create(nm) { const id = 'book' + (++n); books[id] = new Book(id, nm); return books[id]; },
+      openById(id) { if (!books[id]) throw new Error('not found'); return books[id]; },
+      flush() {}
+    },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
+    UrlFetchApp: {
+      fetch(url) {
+        fetchLog.push(url);
+        const tok = decodeURIComponent(url.split('id_token=')[1]);
+        const claims = tokens[tok];
+        return { getResponseCode: () => (claims ? 200 : 400), getContentText: () => JSON.stringify(claims || { error: 'invalid_token' }) };
+      }
+    },
+    Utilities: {
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      computeDigest: (alg, s) => Array.from(crypto.createHash('sha256').update(s).digest()),
+      base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'),
+      getUuid: () => crypto.randomUUID(),
+      formatDate: () => '2026-12-11 02:00'
+    },
+    Session: { getActiveUser: () => ({ getEmail: () => session.active }), getEffectiveUser: () => ({ getEmail: () => session.effective }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ setMimeType: () => ({ body: s }) }) },
+    HtmlService: { createTemplateFromFile: () => ({ evaluate: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, html: 'UI' }) }) },
+    Date, JSON, Math, Number, String, Object, Array, Error, isFinite, encodeURIComponent, decodeURIComponent
+  };
+  vm.createContext(ctx);
+  for (const f of ['Shared.gs', 'Store.gs', 'Auth.gs', 'Main.gs', 'Setup.gs']) vm.runInContext(fs.readFileSync(path.join(API, f), 'utf8'), ctx, { filename: f });
+  return { ctx, props, books, session, fetchLog };
+}
+
+const now = Math.floor(Date.now() / 1000);
+const AUD = 'ui-client-123.apps.googleusercontent.com';
+const claims = (email, extra) => Object.assign({ iss: 'https://accounts.google.com', aud: AUD, email, email_verified: 'true', exp: String(now + 3000), sub: 'sub-' + email }, extra || {});
+const T = {
+  'a.owner.sig': claims('owner@gmail.com'), 'a.sales.sig': claims('andi.sales@gmail.com'), 'a.ops.sig': claims('ops.team@gmail.com'),
+  'a.stranger.sig': claims('stranger@gmail.com'), 'a.wrongaud.sig': claims('owner@gmail.com', { aud: 'other-app' }),
+  'a.expired.sig': claims('owner@gmail.com', { exp: String(now - 10) }), 'a.unverified.sig': claims('owner@gmail.com', { email_verified: 'false' })
+};
+
+function boot() {
+  const rt = makeRuntime({ owner: 'owner@gmail.com', tokens: T });
+  rt.ctx.setup();
+  rt.props.ALLOWED_AUDIENCES = AUD;
+  const call = (token, action, payload) => JSON.parse(rt.ctx.doPost({ postData: { contents: JSON.stringify({ idToken: token, action, payload }) } }).body);
+  return { rt, call };
+}
+
+test('setup creates private database tabs and registers owner as ADMIN', () => {
+  const { rt, call } = boot();
+  const book = Object.values(rt.books)[0];
+  assert.deepEqual(book.getSheets().map(s => s.name), ['Transactions', 'Targets', 'Users', 'AuditLog']);
+  const r = call('a.owner.sig', 'bootstrap');
+  assert.equal(r.ok, true);
+  assert.equal(r.data.me.role, 'ADMIN');
+  assert.equal(rt.props.AUTH_MODE, 'PROXY');
+});
+
+test('identity token checks: audience, expiry, verification, unknown user', () => {
+  const { call } = boot();
+  assert.match(call('a.wrongaud.sig', 'bootstrap').error, /UNAUTHENTICATED: Token was not issued/);
+  assert.match(call('a.expired.sig', 'bootstrap').error, /expired/);
+  assert.match(call('a.unverified.sig', 'bootstrap').error, /not verified/);
+  assert.match(call('forged.token.sig', 'bootstrap').error, /rejected by Google/);
+  assert.match(call('', 'bootstrap').error, /Missing identity token/);
+  assert.match(call('a.stranger.sig', 'bootstrap').error, /FORBIDDEN: stranger@gmail.com is not registered/);
+});
+
+test('verified tokens are cached (one tokeninfo call per token)', () => {
+  const { rt, call } = boot();
+  call('a.owner.sig', 'bootstrap'); call('a.owner.sig', 'bootstrap'); call('a.owner.sig', 'bootstrap');
+  assert.equal(rt.fetchLog.filter(u => u.includes('a.owner.sig')).length, 1);
+});
+
+test('full flow through Google Sheets storage: users, import, targets, RBAC scoping', () => {
+  const { rt, call } = boot();
+  assert.equal(call('a.owner.sig', 'saveUser', { user: { email: 'andi.sales@gmail.com', name: 'Andi', role: 'SALES', sales_pic: 'ANDI' } }).ok, true);
+  assert.equal(call('a.owner.sig', 'saveUser', { user: { email: 'ops.team@gmail.com', name: 'Ops', role: 'OPERATIONS' } }).ok, true);
+  const csv = fs.readFileSync(path.join(FX, 'golden_transactions.csv'), 'utf8');
+  const table = rt.ctx.SBSCalc.parseCSV(csv);
+  const prev = call('a.owner.sig', 'importTable', { table, year: 2026, mode: 'skip', commit: false });
+  assert.equal(prev.data.summary.insert, 6);
+  const com = call('a.owner.sig', 'importTable', { table, year: 2026, mode: 'skip', commit: true });
+  assert.deepEqual(com.data.committed, { insert: 6, update: 0 });
+  const tg = call('a.owner.sig', 'saveTargets', { targets: [{ target_type: 'SALES', entity: 'ANDI', year: 2026, month: 3, target_amount: 20000000 }, { target_type: 'SALES', entity: 'BELLA', year: 2026, month: 3, target_amount: 10000000 }] });
+  assert.equal(tg.data.saved, 2);
+
+  // Data persisted in the sheet with leading zeros as text
+  const txSheet = Object.values(rt.books)[0].getSheetByName('Transactions');
+  assert.equal(txSheet.data.length, 7);
+  const numCol = rt.ctx.SHEETS_.Transactions.indexOf('transaction_number');
+  assert.equal(txSheet.data[1][numCol], '001');
+
+  // Reload from sheet: types restored
+  const admin = call('a.owner.sig', 'bootstrap').data;
+  assert.equal(admin.rows.length, 6);
+  const r6 = admin.rows.find(r => r.transaction_number === '006');
+  assert.equal(r6.total_business, 300000000);
+  assert.equal(typeof r6.version, 'number');
+  assert.equal(r6.deleted, false);
+
+  const sales = call('a.sales.sig', 'bootstrap').data;
+  assert.ok(sales.rows.length === 3 && sales.rows.every(r => r.sales_pic === 'ANDI'));
+  assert.ok(sales.targets.every(t => t.entity === 'ANDI'));
+  assert.equal(sales.users, undefined);
+
+  const ops = call('a.ops.sig', 'bootstrap').data;
+  assert.ok(ops.rows.every(r => r.fee === null));
+  assert.match(call('a.ops.sig', 'saveTargets', { targets: [{ target_type: 'OWNERSHIP', entity: 'PT A', year: 2026, month: 3, target_amount: 5 }] }).error, /FORBIDDEN/);
+  assert.match(call('a.sales.sig', 'listAudit').error, /FORBIDDEN/);
+  assert.ok(call('a.owner.sig', 'listAudit').data.length >= 4);
+});
+
+test('formula injection is stored as literal text and concurrency is enforced', () => {
+  const { rt, call } = boot();
+  const created = call('a.owner.sig', 'saveTransaction', { transaction: { transaction_number: '100', year: 2026, month: 5, sales_pic: 'ANDI', project_status: 'ON GOING', number_of_shipment: 1, notes: '=IMPORTRANGE("x","y")', vessel_name: '+cmd' } });
+  assert.equal(created.ok, true, created.error);
+  const sheet = Object.values(rt.books)[0].getSheetByName('Transactions');
+  const flat = sheet.data.flat().map(String);
+  assert.ok(!flat.some(v => v.startsWith('#FORMULA!')), 'no cell interpreted as formula');
+  const back = call('a.owner.sig', 'bootstrap').data.rows.find(r => r.transaction_number === '100');
+  assert.equal(back.notes, '=IMPORTRANGE("x","y")');
+  const upd = call('a.owner.sig', 'saveTransaction', { transaction: Object.assign({}, back, { notes: 'v2' }) });
+  assert.equal(upd.data.version, 2);
+  assert.match(call('a.owner.sig', 'saveTransaction', { transaction: Object.assign({}, back, { notes: 'stale' }) }).error, /CONFLICT/);
+  const del = call('a.owner.sig', 'saveTargets', { targets: [{ target_type: 'SALES', entity: 'ANDI', year: 2026, month: 1, target_amount: 5 }, { target_type: 'SALES', entity: 'ANDI', year: 2026, month: 2, target_amount: 6 }] });
+  assert.equal(del.data.saved, 2);
+  const cleared = call('a.owner.sig', 'saveTargets', { targets: [{ target_type: 'SALES', entity: 'ANDI', year: 2026, month: 1, target_amount: null }, { target_type: 'SALES', entity: 'ANDI', year: 2026, month: 2, target_amount: 7 }] });
+  assert.equal(cleared.data.removed, 1);
+  assert.deepEqual(cleared.data.targets.map(t => [t.month, t.target_amount]), [[2, 7]]);
+});
+
+test('setup and direct browser calls are blocked for non-owners / wrong mode', () => {
+  const { rt } = boot();
+  rt.session.active = 'intruder@gmail.com';
+  assert.throws(() => rt.ctx.setup(), /Only the script owner/);
+  assert.match(JSON.parse(rt.ctx.apiCall('bootstrap', '{}')).error, /disabled in PROXY mode/);
+  rt.props.AUTH_MODE = 'WORKSPACE';
+  assert.match(JSON.parse(rt.ctx.apiCall('bootstrap', '{}')).error, /intruder@gmail.com is not registered/);
+  rt.session.active = 'owner@gmail.com';
+  assert.equal(JSON.parse(rt.ctx.apiCall('bootstrap', '{}')).ok, true);
+  assert.match(JSON.parse(rt.ctx.doPost({ postData: { contents: '{}' } }).body).error, /proxy disabled/);
+});
+
+test('internal errors are not leaked to clients', () => {
+  const { rt, call } = boot();
+  rt.props.DB_SPREADSHEET_ID = 'missing-book';
+  const r = call('a.owner.sig', 'bootstrap');
+  assert.match(r.error, /^INTERNAL:/);
+});

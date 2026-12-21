@@ -1,0 +1,26 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+service-account*.json
+.clasp.json
+# Private business data (only synthetic fixtures are committed)
+*.xlsx
+*.xls
+*.db
+*.db-*
+*.dump
+backups/
+*.csv
+!shared/fixtures/*.csv
+# Build / runtime
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+shots/
+.DS_Store

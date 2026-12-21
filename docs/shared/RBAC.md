@@ -1,17 +1,31 @@
-# Role-based access control (proposed matrix, pending sign-off)
+# Role-based access control (v0.2.0, implemented, matrix pending sign-off)
 
-Every operation, export, aggregate and record lookup must enforce permissions **server-side**. Default deny. Google identity must be verified, not client-supplied email. Sales users are linked to a canonical Sales ID.
+Implemented in `shared/rbac.js` (Google Edition) and `apps/professional/backend/app/rbac.py` (Professional Edition).
+**Every rule is enforced on the server.** The browser only hides what the server would refuse anyway.
 
 | Capability | Admin | Management | Sales | Operations |
 |---|---|---|---|---|
-| Executive/Financial dashboards | All | All | No | No |
-| Sales dashboard | All | All | Own | No |
-| Ownership/Customer dashboards | All | All | Limited/own | Operational scope |
-| Transactions read | All | All | Own | Assigned/all per policy |
-| Transactions create/edit | All | Read only | Own, restricted fields | Authorized fields |
-| Import | All | No | No | Restricted |
-| Targets edit/import | All | No | No | No |
-| Users/roles manage | All | No | No | No |
-| Export | All | All | Own | Restricted |
+| Dashboards | All 6 | All 6 | Sales, Operations (own data) | Ownership, Customer, Operations |
+| Transactions visible | All | All | **Own Sales PIC only** | All, **FEE hidden** |
+| Create transaction | ✅ | ❌ | ✅ (PIC forced to self) | ✅ (no fee) |
+| Edit transaction | All fields | ❌ read-only | Own rows; cannot change PIC | Operational fields only* |
+| Delete (soft) | ✅ | ❌ | ❌ | ❌ |
+| Import Excel/CSV | ✅ | ❌ | ❌ | ✅ (fee not imported) |
+| Targets | Edit/import all types | View all | View own Sales target | View Ownership/Customer |
+| Users & audit log | ✅ | ❌ | ❌ | ❌ |
+| Export CSV | ✅ | ✅ | Own rows | ✅ without fee |
+| Data Quality page | ✅ | ✅ | ❌ | ✅ |
 
-**Security acceptance:** unregistered users see no company data; a Sales user cannot change a filter/ID to retrieve another PIC's records; target writes are Admin-only; exports respect row scopes; all sensitive writes are audited. Exact Operations field permissions and Sales financial visibility remain open.
+\* Operational fields: vessel, size, DF, route, POL, POD, status, prorate, demurrage (+note), stays, performance, issue, notes, ownership/customer contact names.
+
+## Guarantees (covered by automated tests)
+- Unregistered or inactive accounts receive no data.
+- A Sales user cannot read or edit another PIC's transaction by changing IDs, filters or request bodies.
+- Operations never receives FEE values, and cannot change FEE or TOTAL BUSINESS.
+- Only Admin can change targets, users, or delete transactions; admins cannot remove their own admin access.
+- Every write is audited.
+
+## Open decisions
+- Should Management edit targets?
+- Should Sales see company-wide Customer/Ownership dashboards?
+- Should Operations see TOTAL BUSINESS (currently yes, as it is the ownership/customer realization)?

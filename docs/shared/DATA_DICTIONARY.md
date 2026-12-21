@@ -1,43 +1,49 @@
-# Source data dictionary and target model
+# Data dictionary & import contract (v0.2.0)
 
-Reference: `SAMPLE DATABASE.xlsx`, worksheet `REKAP OMZET HMI 2026 (2)`. The user has renamed I/J/P/Q; importer should support old header aliases while enforcing approved canonical labels.
+Source reference: `SAMPLE DATABASE.xlsx`, sheet `REKAP OMZET HMI 2026 (2)`. The real workbook is **not** committed (it is in `.gitignore`). Use `shared/fixtures/*.csv` (synthetic) for tests and demos.
 
-| Column | Canonical field | Notes |
-|---|---|---|
-| A | source_row_number | Provenance only |
-| B | transaction_number | Text; preserve `001` |
-| C | number_of_shipment | Decimal; split invoice 0.5 |
-| D | period | Indonesian month; year from verified import context |
-| E | sales_pic | Master ID lookup |
-| F | vessel_name | Text |
-| G | vessel_size | Numeric |
-| H | deadweight_df | Numeric |
-| I | ownership_company | Renamed header: OWNERSHIP COMPANY |
-| J | ownership_name | Renamed header: OWNERSHIP NAME |
-| K | route | Text |
-| L | pol | Port of loading |
-| M | pod | Port of discharge |
-| N | freight_description | Text/qualifier |
-| O | freight_rate | Numeric |
-| P | customer_company | Renamed header: CUSTOMER COMPANY |
-| Q | customer_name | Renamed header: CUSTOMER NAME |
-| R | fee | Trader fee |
-| S | payment_fee_status | Not achievement gate |
-| T | project_status | DONE achievement gate |
-| U | total_business | Cached/formula; reconcile with freight_rate × DF |
-| V | prorate | Units to confirm |
-| W | demurrage | Amount |
-| X | stay_pol | Duration |
-| Y | stay_pod | Duration |
-| Z | total_stay | Compare X + Y |
-| AA | performance_shipment | Classification |
-| AB | issue | Text |
-| AC | notes | KETERANGAN |
+## Column mapping (implemented in both engines)
 
-## Core entities
-- Transactions: immutable UUID, source provenance, transaction_number, optional verified invoice_group_id, year/month, parties, status, fee, business value, operational fields, timestamps and row version.
-- SalesPeople, OwnershipCompanies, Customers: stable IDs, canonical names, aliases, active flag.
-- Targets: target_type (`SALES`, `OWNERSHIP`, `CUSTOMER`), entity ID, year, month, amount. Unique per type/entity/month; amount > 0.
-- Users, Roles, Permissions, AuditLogs, ImportHistory.
+| Col | Workbook header (old → renamed) | Field | Type / rule |
+|---|---|---|---|
+| A | NO | `source_no` | Import trace only |
+| B | NUMBER OF TRANSACTION | `transaction_number` | Text, leading zeros kept (`001`). Unique per year (DB index) |
+| C | NUMBER OF SHIPMENT | `number_of_shipment` | 0 < n ≤ 1 (0.5 = split invoice) |
+| D | PERIODE | `month` | Indonesian/English month name or 1–12 |
+| — | YEAR (optional column) | `year` | Otherwise from import form, or from the sheet name (e.g. `…2026…`) |
+| E | PIC SALES | `sales_pic` | Upper-cased |
+| F | NAMA KAPAL | `vessel_name` | Text |
+| G | SIZE | `vessel_size` | Number |
+| H | DF | `deadweight_df` | Number |
+| I | OWNSHIP → **OWNERSHIP COMPANY** | `ownership_company` | Upper-cased; both headers accepted |
+| J | (blank) → **OWNERSHIP NAME** | `ownership_name` | Blank header at column J also accepted |
+| K | RUTE | `route` | Text |
+| L | POL | `pol` | Text |
+| M | POD | `pod` | Text |
+| N | FREIGHT (1st) / FREIGHT DESCRIPTION | `freight_description` | Text, e.g. `45 EXC` |
+| O | FREIGHT (2nd) / FREIGHT RATE | `freight_rate` | Number |
+| P | KONTRAK → **CUSTOMER COMPANY** | `customer_company` | Upper-cased; both headers accepted |
+| Q | (blank) → **CUSTOMER NAME** | `customer_name` | Blank header at column Q also accepted |
+| R | FEE | `fee` | Number; required when DONE |
+| S | PAYMENT FEE | `payment_fee_status` | YES / NO / CANCEL / … (does not gate achievement) |
+| T | STATUS PROJECT | `project_status` | DONE, ON GOING, PENDING, CANCEL, POTENSI BAD DEBT (aliases normalized) |
+| U | TOTAL BUSSINESS / TOTAL BUSINESS | `total_business` | Cached formula value; computed if blank (not for CANCEL) |
+| V | PRORATE | `prorate` | Text (`9`, `12`, `CQD`) |
+| W | DEMMURAGE / DEMURRAGE | `demurrage` + `demurrage_note` | Number, or text such as `NON DEMM` kept as note |
+| X/Y | STAY POL / STAY POD | `stay_pol`, `stay_pod` | Days |
+| Z | TOTAL STAY | `total_stay` | Computed if blank |
+| AA | PERFORMANCE SHIPMENT | `performance_shipment` | See business rule 16 |
+| AB | ISSUE | `issue` | Text |
+| AC | KETERANGAN | `notes` | Text |
+| — | INVOICE GROUP (optional) | `invoice_group_id` | Links verified split rows; never guessed |
 
-**Import controls:** preview, field validation, duplicate detection, formula cache check, reconciliation, explicit update/insert decision, audit and rollback strategy. Transaction number alone is not guaranteed unique; invoice group IDs must not be guessed.
+Rows without a transaction number (e.g. `TOTAL DEAL`, dashboard notes) are skipped and reported as "summary/blank rows".
+Import is preview-first: insert / update / skip / reject per row with messages; nothing is written until **Commit**.
+
+## Stored entities
+- **transactions**: fields above + `id` (UUID), `version` (optimistic locking), `deleted` (soft delete), `created_*`, `updated_*`.
+- **targets**: `target_type` (SALES | OWNERSHIP | CUSTOMER), `entity` (upper-cased name), `year`, `month`, `target_amount > 0`; unique per type/entity/year/month.
+- **users**: `email` (Google account), `name`, `role`, `sales_pic` (required for SALES), `active`.
+- **audit_log**: who, when, action (CREATE/UPDATE/DELETE/IMPORT/TARGETS/USER) and change summary.
+
+Google Edition stores these as tabs `Transactions`, `Targets`, `Users`, `AuditLog` in one private spreadsheet. Professional Edition uses PostgreSQL tables (`apps/professional/backend/migrations/`).

@@ -1,6 +1,6 @@
 # Google Edition | Living baseline
 
-> **Version:** 0.3.1 · **Updated:** 2026-12-11 · **Status:** Implemented and tested in a simulated Apps Script runtime; **live Google deployment (G0) pending**
+> **Version:** 0.3.1 · **Updated:** 2026-12-21 · **Status:** Implemented and tested in a simulated Apps Script runtime; **live Google deployment (G0) pending**
 >
 > **Maintenance rule:** update this file, the shared docs and `CHANGELOG.md` with every feature, fix, configuration or decision change. Mark items *Planned*, *Implemented*, *Tested (automated)* or *Verified live*. Never mark something verified without evidence.
 
@@ -57,3 +57,4 @@ Alternative **WORKSPACE mode**: one project for same-domain users using `Session
 | 2026-12-11 | 0.2.0 | decision | Covered-realization rule; no computed business for CANCEL | Golden fixtures | Awaiting business confirmation |
 | 2026-12-11 | 0.3.0 | feature | Time intelligence (presets, MoM/YoY/QoQ, growth chips, Time Analysis page) and auto-play TV mode; served by the same shared UI. No server change: calculations run in the browser from scoped rows | 22 Node tests (incl. simulated Apps Script) + headless UI smoke incl. auto-play | Implemented, live G0 still pending |
 | 2026-12-11 | 0.3.1 | decision | Confirmed D8 MTD = as-of month, D9 YTD = JAN→as-of vs same months last year, D10 "no base", D11 default YTD vs LY. No code change | New `tests/ytd_rule.test.js` (3 tests) pass against the v0.3.0 time functions | Confirmed |
+| 2026-12-21 | 0.3.1 | integration | Restored API and UI projects and regenerated the shared scripts | 25 Node tests passed, including seven simulated Google tests | Live G0 pending |
