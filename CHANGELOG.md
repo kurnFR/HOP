@@ -1,5 +1,12 @@
 # Changelog
-All notable changes to both editions and the shared business rules. Status shows what is actually implemented and verified.
+All notable changes to both editions and the shared business rules.
+
+## HOP integration of 0.3.1 (2026-12-21)
+
+- Restored the complete 0.3.0 project and replaced the temporary time helpers with the full calculation engine. Retained the 0.3.1 decisions and tests. Both engines now report 0.3.1.
+- Fixed PostgreSQL startup. The migration history query previously opened a transaction that rolled back all schema changes on disconnect. Each migration now commits its SQL and history entry together.
+- Verified 25 Node tests including simulated Apps Script, and 21 Python tests on each of SQLite and PostgreSQL 16.2. A new regression test checks migration persistence, repeat execution and rollback.
+- Chromium checks passed for 12 desktop and four mobile pages, dashboard rotation and the Professional workflow with local sign-in and synthetic CSVs. Live Google identity, Apps Script deployment and Docker/Caddy deployment remain unverified.
 
 ## [0.3.1] - 2026-12-11
 ### Confirmed (business decisions, no calculation change)
@@ -17,7 +24,7 @@ All notable changes to both editions and the shared business rules. Status shows
 - Edition docs and `package.json` bumped to 0.3.1.
 
 ### Verification
-- The new tests pass against the v0.3.0 time functions (`timeWindow`, `compareWindow`, `windowLabel`, `growth`), unchanged. The full suite was not re-run here because the project copy was not available in this session; run `node --test tests/*.test.js` after copying the files in.
+- All three new tests passed against the full calculation engine during HOP integration.
 
 ## [0.3.0] - 2026-12-11
 ### Added

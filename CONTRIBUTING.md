@@ -1,21 +1,26 @@
-# Development and documentation workflow
+# Development workflow
+
+## Golden rule: one source of truth
+- Business logic lives in `shared/*.js` **and** its Python mirror `apps/professional/backend/app/{calculations,rbac,service}.py`. Change both, together.
+- The UI lives in `apps/web-ui`. Google Apps Script files `Shared.gs`, `Index.html`, `Styles.html`, `Js*.html` are **generated**: run `python tools/build.py`, never edit them directly. CI fails if they are stale.
 
 ## Every change must
-1. Create an issue or record a decision explaining the change and affected edition(s).
-2. Update the applicable edition baseline in `docs/editions/`.
-3. Update shared rules, schema, RBAC, dashboard definitions and fixtures if affected.
-4. Add an entry to `CHANGELOG.md` and the edition's local history.
-5. Include verification steps/results; distinguish planned, implemented, and tested.
-6. Use a pull request and review before merging to `main`.
+1. Have an issue (feature/bug template) describing affected edition(s).
+2. Update code and tests. For rule changes, update `shared/fixtures/expected_results.json` with hand-calculated values.
+3. Update the living docs: `docs/editions/*`, `docs/shared/*` when affected, and `CHANGELOG.md`.
+4. State verification honestly: *Implemented*, *Tested (automated)*, *Verified live*.
+5. Go through a pull request.
 
-## Suggested branches and commits
-- `feature/google-target-import`
-- `fix/professional-achievement-filter`
-- `docs/update-ownership-mapping`
-- Conventional commits: `feat(google): ...`, `fix(api): ...`, `docs: ...`.
+## Commands
+```bash
+python tools/build.py && python tools/build.py --check
+node --test tests/*.test.js
+cd apps/professional/backend && python -m pytest -q tests
+python tools/ui_smoke.py           # optional: headless render of every page
+```
 
-## Definition of done
-Code reviewed; permissions checked; tests pass; migration and rollback documented where relevant; docs and changelog updated. Never commit passwords, OAuth credentials, company spreadsheets, personal data or production `.env` files.
+## Branches & commits
+`feature/…`, `fix/…`, `docs/…`; conventional commits (`feat(google): …`, `fix(api): …`, `docs: …`).
 
-## Versioning
-Start at 0.1.0. Increment versions for meaningful milestones and releases; documentation changes can be logged without falsely implying a software release.
+## Never commit
+Real workbooks/exports, `.env`, OAuth secrets, `.clasp.json`, databases or backups.
