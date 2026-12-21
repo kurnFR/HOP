@@ -1,5 +1,7 @@
 # Deploying the Google Edition (free, no VPS)
 
+For an owner-only trial, start with the [private preview](PRIVATE_PREVIEW.md). The following steps are for multi-account testing in separate staging projects. Use synthetic data only.
+
 Two Apps Script projects (Apps Script applies "Execute as" per project):
 
 | Project | Folder | Execute as | Access | Purpose |
@@ -45,7 +47,7 @@ To try it with fictional data first, import `shared/fixtures/demo_transactions_2
 - [ ] Edits from two browsers on the same row produce a "changed by …" conflict message.
 
 ## Notes and limits
-- Users see Google's **"unverified app"** screen the first time (UI asks for email + external request scopes). Choose *Advanced → Go to SBS UI*. Publishing/verifying the OAuth app removes this; unverified apps have a user cap.
+- Users see Google's **"unverified app"** screen the first time (UI asks for email + external request scopes). Review the app owner and scopes before authorizing. Stop if your organization blocks access. Publishing/verifying the OAuth app removes this; unverified apps have a user cap.
 - Each request makes one extra hop (UI → API) and the first token check calls Google (cached ~10 min). Expect ~1–3 s per action.
 - Apps Script quotas apply (execution time, UrlFetch calls per day). Suitable for small teams and a few thousand rows. Move to the Professional Edition when this becomes limiting.
 - **WORKSPACE mode** (everyone in one Google Workspace domain): deploy only the API project with access *Anyone within <domain>*, add the HTML files, and run `setAuthModeWorkspace`. Identity then comes from `Session.getActiveUser()`.

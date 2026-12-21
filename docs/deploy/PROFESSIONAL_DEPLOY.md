@@ -31,7 +31,7 @@ The first admin is created from `BOOTSTRAP_ADMIN_EMAIL` when the users table is 
 
 ### Backups
 `scripts/backup.sh` creates a `pg_dump` in `backups/` (30-day retention). Schedule it with cron and copy backups off the server.
-Restore test (do this once): `docker compose exec -T db pg_restore -U sbs -d sbs --clean < backups/<file>.dump`.
+Test recovery into a new, empty database. Run `docker compose exec -T db createdb -U sbs restore_check` and then `docker compose exec -T db pg_restore --exit-on-error -U sbs -d restore_check < backups/<file>.dump`. Check migration history, sample users and targets before discarding the isolated copy.
 
 ### Updating
 ```bash
@@ -44,4 +44,4 @@ git pull && docker compose up -d --build     # migrations run automatically at s
 - Strict Content-Security-Policy, HSTS (production), `nosniff`, no-store API caching, login rate limiting, 10 MB upload limit.
 - Dev login is impossible when `APP_ENV=production`.
 
-> Verification status: the API, UI and tests were executed against SQLite in development. The Docker image, Compose stack, Caddy and PostgreSQL path have **not** been run in this environment. The CI workflow runs the full test suite against PostgreSQL on every push; run it (or the local PostgreSQL test command) before the first production deployment.
+See the [staging checklist](STAGING.md). Both `staging` and `production` require PostgreSQL, a separate random secret of at least 32 characters and a configured Google client ID. Use separate databases, credentials and OAuth origins. Dev login is disabled in both. Use a hex password for the Compose database URL. The health endpoint checks database availability and returns HTTP 503 if the users table cannot be read.

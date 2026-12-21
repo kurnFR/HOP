@@ -17,6 +17,10 @@ Animated, responsive business dashboards and transaction management for a shippi
 - **Time intelligence everywhere:** MTD, QTD, YTD, rolling 12M; vs previous period or vs last year; ▲/▼ growth on every KPI.
 - **Auto-play TV mode:** rotates dashboards, time views, months and sales focus every N seconds (default 10).
 
+## Try it privately
+
+Use the [one-account Google preview](docs/deploy/PRIVATE_PREVIEW.md) to run HOP with a new test spreadsheet. The [staging checklist](docs/deploy/STAGING.md) tracks what must be verified before team use.
+
 ## Try it in 10 seconds
 Open `apps/web-ui/index.html` in a browser. Demo mode loads **synthetic** data in memory. Use the role switcher in the sidebar to see Admin / Management / Sales / Operations views. Press ▶ in the header to start auto-play, or open `index.html?autoplay=10`.
 

@@ -95,7 +95,7 @@ function makeRuntime(opts) {
     Date, JSON, Math, Number, String, Object, Array, Error, isFinite, encodeURIComponent, decodeURIComponent
   };
   vm.createContext(ctx);
-  for (const f of ['Shared.gs', 'Store.gs', 'Auth.gs', 'Main.gs', 'Setup.gs']) vm.runInContext(fs.readFileSync(path.join(API, f), 'utf8'), ctx, { filename: f });
+  if (!opts.empty) for (const f of ['Shared.gs', 'Store.gs', 'Auth.gs', 'Main.gs', 'Setup.gs']) vm.runInContext(fs.readFileSync(path.join(API, f), 'utf8'), ctx, { filename: f });
   return { ctx, props, books, session, fetchLog };
 }
 
@@ -264,4 +264,28 @@ test('invalid target amounts and duplicate keys leave the entire sheet batch unc
     const current = call('a.owner.sig', 'bootstrap').data.targets;
     assert.deepEqual(current.map(x => [x.month, x.target_amount]), [[1, 100]]);
   }
+});
+
+test('single-file private Google preview seeds once, renders and stays owner-only', () => {
+  const {execFileSync} = require('node:child_process');
+  const code = execFileSync('python3', [path.join(__dirname, '../tools/owner_preview.py')], {encoding: 'utf8'});
+  const rt = makeRuntime({owner:'owner@example.invalid', tokens:{}, empty:true});
+  const ctx = rt.ctx;
+  ctx.HtmlService.createHtmlOutput = html => ({html, setTitle(){return this;}, addMetaTag(){return this;}});
+  vm.runInContext(code, ctx);
+  assert.throws(() => ctx.doGet(), /Run startHop/);
+  ctx.startHop();
+  const data = () => JSON.parse(ctx.apiCall('bootstrap', '{}'));
+  const first = data().data;
+  assert.equal(first.me.role, 'ADMIN');
+  assert.ok(first.rows.length > 200 && first.targets.length === 144);
+  ctx.startHop();
+  assert.equal(data().data.rows.length, first.rows.length);
+  assert.equal(Object.keys(rt.books).length, 1);
+  assert.match(ctx.doGet().html, /SBS_FORCE_MODE = 'google'/);
+  rt.session.active = rt.session.effective = 'other@example.invalid';
+  assert.throws(() => ctx.startHop(), /Owner only/);
+  assert.throws(() => ctx.doGet(), /Owner only/);
+  assert.match(data().error, /Owner only/);
+  assert.equal(data().data, undefined);
 });
