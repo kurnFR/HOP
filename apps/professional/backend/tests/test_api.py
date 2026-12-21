@@ -140,3 +140,86 @@ def test_time_endpoint_and_masking(admin):
     ops = client_as('ops@x.com').get('/api/v1/dashboard/time', params=dict(preset='MONTH', year=2026, month=4, mode='prev')).json()
     assert ops['current']['fee'] is None and ops['change']['fee'] is None and ops['current']['business'] is not None
     assert admin.get('/api/v1/dashboard/time', params=dict(preset='BAD')).status_code == 422
+
+
+def test_target_batch_does_not_erase_valid_data(admin):
+    original = admin.get('/api/v1/bootstrap').json()['targets']
+    item = original[0]
+    extra = {**item, 'entity': 'NEW'}
+    for invalid in [{**item, 'target_amount': 'invalid'}, {k: v for k, v in item.items() if k != 'target_amount'}, extra]:
+        assert admin.put('/api/v1/targets', json={'targets': [extra, invalid]}, headers=H).status_code == 422
+        assert admin.get('/api/v1/bootstrap').json()['targets'] == original
+
+
+def test_operations_import_respects_edit_limits(admin):
+    ops = client_as('ops@x.com')
+    def current():
+        return next(x for x in admin.get('/api/v1/bootstrap').json()['rows'] if x['transaction_number'] == '001')
+    before = current()
+    header, row = (FX / 'golden_transactions.csv').read_text().splitlines()[:2]
+    fields = row.split(',')
+    fields[4], fields[17], fields[20], fields[27] = 'CHANGED', '100', '200', 'Delayed'
+    data = (header + '\n' + ','.join(fields)).encode()
+    response = ops.post('/api/v1/import/transactions', files={'file': ('ops.csv', data, 'text/csv')},
+                        data={'year': '2026', 'mode': 'update', 'commit': 'true'}, headers=H)
+    assert response.json()['committed']['update'] == 1
+    after = current()
+    assert after['issue'] == 'Delayed'
+    for key in ('fee', 'sales_pic', 'total_business'):
+        assert after[key] == before[key]
+
+
+def test_default_reporting_month(admin, monkeypatch):
+    from datetime import datetime
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz.key == 'Asia/Jakarta'
+            return cls(2027, 2, 1, tzinfo=tz)
+    monkeypatch.setattr('app.main.datetime', Clock)
+    t = admin.get('/api/v1/dashboard/time').json()
+    assert (t['label'], t['compareLabel']) == ('JAN–FEB 2027', 'JAN–FEB 2026')
+    s = admin.get('/api/v1/dashboard/summary').json()
+    assert (s['year'], s['monthTo']) == (2027, 2)
+
+
+def test_health_reports_unavailable_database(monkeypatch):
+    def unavailable():
+        raise RuntimeError('sensitive diagnostics')
+    monkeypatch.setattr('app.main.db.session', unavailable)
+    response = TestClient(app).get('/api/v1/health')
+    assert response.status_code == 503 and response.json() == {'ok': False}
+
+
+def test_google_login_boundary(monkeypatch):
+    from google.auth.exceptions import TransportError
+    from google.oauth2 import id_token
+    from app import main
+    monkeypatch.setattr(main, '_attempts', type(main._attempts)(main._attempts.default_factory))
+    monkeypatch.setattr(main, 'GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setattr(main, 'PRODUCTION', True)
+    client = TestClient(app, base_url='https://testserver')
+    claims = dict(iss='https://accounts.google.com', email='admin@x.com', email_verified=True)
+    def verify(token, request, audience):
+        assert audience == 'test-client'
+        if token == 'outage':
+            raise TransportError('unavailable')
+        return claims
+    monkeypatch.setattr(id_token, 'verify_oauth2_token', verify)
+    def login(token='test'):
+        return client.post('/api/v1/auth/google', json={'credential': token}, headers=H)
+    assert login('outage').status_code == 503
+    for value in (False, 'false', None):
+        claims['email_verified'] = value
+        assert login().status_code == 401
+    claims['email_verified'] = True
+    claims['email'] = 'unregistered@example.invalid'
+    assert login().status_code == 403
+    claims['email'] = 'admin@x.com'
+    response = login()
+    assert response.status_code == 200
+    cookie = response.headers['set-cookie'].lower()
+    assert all(x in cookie for x in ('httponly', 'secure', 'samesite=lax'))
+    assert client.get('/api/v1/bootstrap').status_code == 200
+    assert client.post('/api/v1/auth/logout', headers=H).status_code == 200
+    assert client.get('/api/v1/bootstrap').status_code == 401

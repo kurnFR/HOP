@@ -62,9 +62,15 @@ function createSheetsStore_() {
   function toRow(name, o) { return SHEETS_[name].map(function (c) { return cellValue_(c, o[c]); }); }
   function clean(o) { var c = {}; for (var k in o) if (k !== '_row') c[k] = o[k]; return c; }
   function append(name, o) {
-    var sh = sheet(name), row = sh.getLastRow() + 1;
+    var sh = sheet(name), m = load(name), row = sh.getLastRow() + 1;
+    if (row > sh.getMaxRows()) {
+      sh.insertRowsAfter(row - 1, 500);
+      SHEETS_[name].forEach(function (c, i) {
+        if (NUMERIC_COLS_.indexOf(c) < 0 && BOOL_COLS_.indexOf(c) < 0) sh.getRange(row, i + 1, 500, 1).setNumberFormat('@');
+      });
+    }
     sh.getRange(row, 1, 1, SHEETS_[name].length).setValues([toRow(name, o)]);
-    var m = load(name), copy = clean(o); copy._row = row; m.list.push(copy);
+    var copy = clean(o); copy._row = row; m.list.push(copy);
     m.index[name === 'Users' ? String(o.email).toLowerCase() : o.id] = copy;
   }
   function overwrite(name, key, o) {

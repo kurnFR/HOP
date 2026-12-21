@@ -127,15 +127,25 @@ var SBSCore = (function () {
       if (!R.policy(user.role).editTargets) fail('FORBIDDEN', 'Only administrators can change targets');
       if (!list || !list.length) return { saved: 0 };
       if (list.length > 2000) fail('VALIDATION', 'Too many targets in one request (max 2000)');
+      // Sheets has no transaction rollback. Validate the entire batch before any edits.
+      var seen = Object.create(null);
+      var changes = list.map(function (t) {
+        var type = C.normalizeKey(t.target_type), entity = C.normalizeKey(t.entity), year = Number(t.year), month = Number(t.month);
+        if (C.TARGET_TYPES.indexOf(type) < 0 || !entity) fail('VALIDATION', 'Invalid target type or entity');
+        if (!Number.isInteger(year) || !Number.isInteger(month) || year < 2000 || year > 2100 || month < 1 || month > 12)
+          fail('VALIDATION', 'Invalid target period for ' + entity);
+        var key = JSON.stringify([type, entity, year, month]);
+        if (seen[key]) fail('VALIDATION', 'Duplicate target for ' + entity + ' ' + year + '-' + month);
+        seen[key] = true;
+        var clear = t.target_amount === null || t.target_amount === '';
+        var amount = clear ? null : C.parseNumber(t.target_amount);
+        if (!clear && !(amount > 0)) fail('VALIDATION', 'Target for ' + entity + ' ' + year + '-' + month + ' must be greater than zero');
+        return {type: type, entity: entity, year: year, month: month, amount: amount};
+      });
       return store.withLock(function () {
         var existing = store.getTargets(), saved = 0, removed = 0;
-        list.forEach(function (t) {
-          var type = C.normalizeKey(t.target_type), entity = C.normalizeKey(t.entity), year = Number(t.year), month = Number(t.month);
-          if (C.TARGET_TYPES.indexOf(type) < 0) fail('VALIDATION', 'Invalid target type ' + t.target_type);
-          if (!entity) fail('VALIDATION', 'Target entity is required');
-          if (!(year >= 2000 && year <= 2100) || !(month >= 1 && month <= 12)) fail('VALIDATION', 'Invalid target period for ' + entity);
-          var amount = (t.target_amount === null || t.target_amount === '' || t.target_amount === undefined) ? null : C.parseNumber(t.target_amount);
-          if (amount !== null && !(amount > 0)) fail('VALIDATION', 'Target for ' + entity + ' ' + year + '-' + month + ' must be greater than zero');
+        changes.forEach(function (t) {
+          var type = t.type, entity = t.entity, year = t.year, month = t.month, amount = t.amount;
           var cur = existing.filter(function (x) { return x.target_type === type && C.normalizeKey(x.entity) === entity && x.year === year && x.month === month; })[0];
           if (amount === null) { if (cur) { store.deleteTarget(cur.id); removed++; } return; }
           var rec = { id: cur ? cur.id : store.uuid(), target_type: type, entity: entity, year: year, month: month, target_amount: amount,
@@ -158,45 +168,46 @@ var SBSCore = (function () {
       if (table.length > 5001) fail('VALIDATION', 'Import limited to 5000 rows per file');
       var mapped = C.mapImportRows(table, defaultYear);
       var unmapped = mapped.mapping.filter(function (m) { return !m; }).length;
-      var existing = store.getRows().filter(function (r) { return !r.deleted; });
-      var seen = {}, plan = [];
-      mapped.rows.forEach(function (r) {
-        var key = C.normalizeKey(r.transaction_number) + '|' + r.year;
-        var errors = (r._errors || []).filter(function (e) { return e.severity === 'error'; });
-        var warnings = (r._errors || []).filter(function (e) { return e.severity !== 'error'; });
-        var action;
-        if (seen[key]) { action = 'reject'; errors.push({ field: 'transaction_number', message: 'Duplicate within file' }); }
-        seen[key] = true;
-        var match = existing.filter(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; })[0];
-        if (!action) action = errors.length ? 'reject' : match ? (mode === 'update' ? 'update' : 'skip') : 'insert';
-        plan.push({ row: r, match: match, action: action, errors: errors, warnings: warnings });
-      });
-      var summary = { insert: 0, update: 0, skip: 0, reject: 0, skippedNonData: mapped.rejected.length, unmappedColumns: unmapped };
-      plan.forEach(function (p) { summary[p.action]++; });
-      var preview = plan.map(function (p) {
-        var o = stripInternal(p.row); o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
-      });
-      if (!commit) return { summary: summary, preview: preview, nonData: mapped.rejected };
-      return store.withLock(function () {
+      // Re-read the matching rows inside the write lock, including their versions.
+      return commit ? store.withLock(applyImport) : applyImport();
+
+      function applyImport() {
+        var existing = store.getRows().filter(function (r) { return !r.deleted; });
+        var seen = {}, plan = [];
+        mapped.rows.forEach(function (r) {
+          var key = C.normalizeKey(r.transaction_number) + '|' + r.year;
+          var errors = (r._errors || []).filter(function (e) { return e.severity === 'error'; });
+          var warnings = (r._errors || []).filter(function (e) { return e.severity !== 'error'; });
+          var action;
+          if (seen[key]) { action = 'reject'; errors.push({ field: 'transaction_number', message: 'Duplicate within file' }); }
+          seen[key] = true;
+          var match = existing.filter(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; })[0];
+          if (!action) action = errors.length ? 'reject' : match ? (mode === 'update' ? 'update' : 'skip') : 'insert';
+          plan.push({ row: r, match: match, action: action, errors: errors, warnings: warnings });
+        });
+        var summary = { insert: 0, update: 0, skip: 0, reject: 0, skippedNonData: mapped.rejected.length, unmappedColumns: unmapped };
+        plan.forEach(function (p) { summary[p.action]++; });
+        var preview = plan.map(function (p) {
+          var o = stripInternal(p.row); o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
+        });
+        if (!commit) return { summary: summary, preview: preview, nonData: mapped.rejected };
         var now = store.now(), done = { insert: 0, update: 0 };
         plan.forEach(function (p) {
           if (p.action !== 'insert' && p.action !== 'update') return;
-          var rec = stripInternal(p.row);
+          var rec = R.authorizeWrite(user, p.match, stripInternal(p.row));
           delete rec.source_no;
           rec.updated_at = now; rec.updated_by = user.email;
           if (p.action === 'update') {
             rec.id = p.match.id; rec.version = Number(p.match.version) + 1; rec.created_at = p.match.created_at; rec.created_by = p.match.created_by;
-            if (!R.policy(user.role).seeFee) { rec.fee = p.match.fee; rec.payment_fee_status = p.match.payment_fee_status; }
             store.updateRow(rec); done.update++;
           } else {
             rec.id = store.uuid(); rec.version = 1; rec.created_at = now; rec.created_by = user.email;
-            if (!R.policy(user.role).seeFee) { rec.fee = null; rec.payment_fee_status = ''; }
             store.insertRow(rec); done.insert++;
           }
         });
         audit(user, 'IMPORT', 'transaction', '', 'Imported: ' + done.insert + ' inserted, ' + done.update + ' updated, ' + summary.reject + ' rejected, ' + summary.skip + ' skipped');
         return { summary: summary, committed: done };
-      });
+      }
     }
 
     function listUsers(user) {

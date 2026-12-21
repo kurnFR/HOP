@@ -9,7 +9,7 @@ function verifyIdToken_(token) {
   var cfg = config_();
   if (!cfg.ALLOWED_AUDIENCES.length) throw new Error('SETUP: ALLOWED_AUDIENCES is not configured in the API project');
 
-  var digest = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token));
+  var digest = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([cfg.ALLOWED_AUDIENCES, token])));
   var cache = CacheService.getScriptCache(), hit = cache.get('idt:' + digest);
   if (hit) return JSON.parse(hit);
 

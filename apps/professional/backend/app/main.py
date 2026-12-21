@@ -13,6 +13,8 @@ import pathlib
 import re
 import time
 from collections import defaultdict, deque
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -25,8 +27,10 @@ from .db import Database
 from .service import ApiError, Service
 
 # ---------------- configuration ----------------
-APP_ENV = os.getenv('APP_ENV', 'development')
-PRODUCTION = APP_ENV == 'production'
+APP_ENV = os.getenv('APP_ENV', 'development').strip().lower()
+if APP_ENV not in ('development', 'test', 'staging', 'production'):
+    raise RuntimeError('Unknown APP_ENV')
+PRODUCTION = APP_ENV in ('staging', 'production')
 SECRET_KEY = os.getenv('SECRET_KEY', '')
 if not SECRET_KEY:
     if PRODUCTION:
@@ -34,6 +38,13 @@ if not SECRET_KEY:
     SECRET_KEY = 'dev-only-insecure-key'
 DATABASE_URL = os.getenv('DATABASE_URL', 'sqlite:///./sbs.db')
 GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
+if PRODUCTION:
+    if len(SECRET_KEY.strip()) < 32 or SECRET_KEY.startswith('change-me'):
+        raise RuntimeError('Set a random SECRET_KEY of at least 32 characters')
+    if not GOOGLE_CLIENT_ID.strip() or GOOGLE_CLIENT_ID == '1234567890-xxxx.apps.googleusercontent.com':
+        raise RuntimeError('Set GOOGLE_CLIENT_ID to the configured OAuth client')
+    if not DATABASE_URL.startswith(('postgresql://', 'postgres://')):
+        raise RuntimeError('Configure PostgreSQL for staging and production')
 ALLOW_DEV_LOGIN = os.getenv('ALLOW_DEV_LOGIN', 'false').lower() == 'true' and not PRODUCTION
 SESSION_HOURS = int(os.getenv('SESSION_HOURS', '12'))
 MAX_UPLOAD_MB = int(os.getenv('MAX_UPLOAD_MB', '10'))
@@ -131,6 +142,11 @@ class TargetsIn(BaseModel):
 # ---------------- routes: auth ----------------
 @app.get('/api/v1/health')
 def health():
+    try:
+        with db.session() as session:
+            session.execute('SELECT 1 FROM users LIMIT 1').fetchone()
+    except Exception:
+        return JSONResponse({'ok': False}, status_code=503)
     return {'ok': True, 'version': C.VERSION, 'env': APP_ENV}
 
 
@@ -144,13 +160,18 @@ def login_google(body: GoogleLogin, request: Request, response: Response):
     rate_limit(request)
     if not GOOGLE_CLIENT_ID:
         raise ApiError(400, 'BAD_REQUEST', 'Google sign-in is not configured')
+    from google.auth import exceptions as google_errors
     from google.auth.transport import requests as grequests
     from google.oauth2 import id_token
     try:
         claims = id_token.verify_oauth2_token(body.credential, grequests.Request(), GOOGLE_CLIENT_ID)
-    except ValueError:
+    except google_errors.TransportError:
+        raise ApiError(503, 'UNAVAILABLE', 'Google sign-in is temporarily unavailable')
+    except (ValueError, google_errors.GoogleAuthError):
         raise ApiError(401, 'UNAUTHENTICATED', 'Google sign-in could not be verified')
-    if claims.get('iss') not in ('accounts.google.com', 'https://accounts.google.com') or not claims.get('email_verified'):
+    if claims.get('iss') not in ('accounts.google.com', 'https://accounts.google.com') or claims.get('email_verified') is not True:
+        raise ApiError(401, 'UNAUTHENTICATED', 'Google account email is not verified')
+    if not isinstance(claims.get('email'), str) or not claims['email'].strip():
         raise ApiError(401, 'UNAUTHENTICATED', 'Google account email is not verified')
     return start_session(response, claims['email'].lower())
 
@@ -225,14 +246,20 @@ async def import_tx(file: UploadFile = File(...), year: int | None = Form(None),
 
 
 @app.get('/api/v1/dashboard/summary')
-def dashboard_summary(type: str = 'SALES', year: int = 2026, month_from: int = 1, month_to: int = 12, user=Depends(current_user)):
+def dashboard_summary(type: str = 'SALES', year: int | None = None, month_from: int = 1, month_to: int | None = None, user=Depends(current_user)):
+    today = datetime.now(ZoneInfo('Asia/Jakarta'))
+    year = today.year if year is None else year
+    month_to = today.month if month_to is None else month_to
     if not (1 <= month_from <= month_to <= 12):
         raise ApiError(422, 'VALIDATION', 'Invalid month range')
     return service.dashboard_summary(user, type, year, month_from, month_to)
 
 
 @app.get('/api/v1/dashboard/time')
-def dashboard_time(preset: str = 'YTD', year: int = 2026, month: int = 12, mode: str = 'yoy', month_from: int = 1, user=Depends(current_user)):
+def dashboard_time(preset: str = 'YTD', year: int | None = None, month: int | None = None, mode: str = 'yoy', month_from: int = 1, user=Depends(current_user)):
+    today = datetime.now(ZoneInfo('Asia/Jakarta'))
+    year = today.year if year is None else year
+    month = today.month if month is None else month
     return service.time_compare(user, preset, year, month, mode, month_from)
 
 

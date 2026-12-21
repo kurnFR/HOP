@@ -15,6 +15,9 @@ function setup() {
   }
   Object.keys(SHEETS_).forEach(function (name) {
     var sh = ss.getSheetByName(name) || ss.insertSheet(name), cols = SHEETS_[name];
+    var width = sh.getMaxColumns();
+    if (width < cols.length) sh.insertColumnsAfter(width, cols.length - width);
+    if (sh.getMaxRows() < 2) sh.insertRowsAfter(1, 1);
     sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold').setBackground('#0f1733').setFontColor('#e8edff');
     sh.setFrozenRows(1);
     // Text columns as plain text so "001" keeps its leading zeros and nothing is auto-converted.

@@ -838,10 +838,12 @@
       var file = this.files[0]; if (!file) return;
       var fr = new FileReader();
       fr.onload = function () {
-        var t = C.parseCSV(String(fr.result)), hd = t[0].map(C.normalizeKey), idx = function (n) { return hd.indexOf(n); };
+        var t = C.parseCSV(String(fr.result)), hd = (t[0] || []).map(C.normalizeKey), idx = function (n) { return hd.indexOf(n); };
         if (idx('TYPE') < 0 || idx('ENTITY') < 0 || idx('YEAR') < 0 || idx('MONTH') < 0 || idx('TARGET') < 0) return toast('CSV needs columns TYPE, ENTITY, YEAR, MONTH, TARGET', 'error');
-        var list = t.slice(1).map(function (r) { return { target_type: C.normalizeKey(r[idx('TYPE')]), entity: r[idx('ENTITY')], year: Number(r[idx('YEAR')]), month: C.parseMonth(r[idx('MONTH')]), target_amount: r[idx('TARGET')] === '' ? null : C.parseNumber(r[idx('TARGET')]) }; })
+        var list = t.slice(1).map(function (r) { return { target_type: C.normalizeKey(r[idx('TYPE')]), entity: r[idx('ENTITY')], year: Number(r[idx('YEAR')]), month: C.parseMonth(r[idx('MONTH')]), target_amount: r[idx('TARGET')] }; })
           .filter(function (x) { return x.entity; });
+        if (list.some(function (x) { return x.target_amount !== '' && !(C.parseNumber(x.target_amount) > 0); }))
+          return toast('Invalid or missing TARGET. No changes saved.', 'error');
         if (!confirm('Import ' + list.length + ' target cells? Existing values for the same type/entity/month will be replaced; blank TARGET removes a target.')) return;
         saveTargetList(list, v);
       };
