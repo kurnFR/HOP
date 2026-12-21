@@ -1,55 +1,59 @@
-# Professional Edition | Living baseline v0.1.0
+# Professional Edition | Living baseline
 
-**Status:** Planned, not implemented. **Last baseline:** 2026-12-11. Refer to `../shared/` for canonical calculations, mapping, RBAC and dashboards. Update this document and root CHANGELOG on every feature, fix or design change.
+> **Version:** 0.3.1 · **Updated:** 2026-12-11 · **Status:** Implemented and tested on SQLite; PostgreSQL/Docker path pending first CI run and staging deployment
+>
+> **Maintenance rule:** update this file, the shared docs and `CHANGELOG.md` with every feature, fix, configuration or decision change. Never mark tests as passed without evidence.
 
-## Objective
-VPS/domain-hosted company app using individual verified accounts, server-side RBAC and one company PostgreSQL database. Separate deployment and dataset from Google edition; no MVP synchronization.
+## 1. Objective
+A production web app on a VPS with a custom domain, individual Google sign-in, server-side RBAC and one shared PostgreSQL company database. Uses the same UI and business rules as the Google Edition.
 
-## Stack
-- React + TypeScript + Vite + Tailwind CSS frontend.
-- Python FastAPI, Pydantic, SQLAlchemy, Alembic backend.
-- PostgreSQL with UUID IDs, NUMERIC amounts, foreign keys, unique target constraints, indexes.
-- pandas/openpyxl controlled import/export; pytest, Vitest, browser E2E tests.
-- Docker Compose, Linux VPS, HTTPS reverse proxy, backups, monitoring, GitHub Actions CI.
-- Verified Google OAuth/OIDC or secure email authentication (final provider pending).
-
-## Relational entities
-`users`, `roles`, `role_permissions`, `sales_people`, `ownership_companies`, `customer_companies`, `shipments`, `performance_targets`, `imports`, `audit_logs`, optional `invoice_groups`. Targets unique by type/entity/year/month. Consider typed FKs or separate target tables to enforce polymorphic entity references at DB level. Financial values use NUMERIC/Decimal.
-
-## API outline
-- `GET /api/v1/health`
-- `GET,POST /api/v1/shipments`; `GET,PATCH /api/v1/shipments/{id}`
-- `POST /api/v1/imports/shipments/preview`; `POST /api/v1/imports/shipments/commit`
-- `GET,PUT /api/v1/targets`; `POST /api/v1/imports/targets`
-- `GET /api/v1/dashboard/{name}`; `GET /api/v1/reports/export`
-- Admin user management and audit endpoints.
-
-Every endpoint must validate identity, role, row scope and field permissions; secure sessions/tokens, bounded pagination, input validation, audit, and non-disclosing errors.
-
-## Proposed first files
+## 2. Architecture
 ```text
-apps/professional/
-  frontend/src/{components,pages,features,services,auth,tests}/
-  backend/app/{core,db,models,schemas,api/v1,services}/
-  backend/alembic/
-  backend/tests/{unit,integration,security}/
-  docker-compose.yml
-  .env.example
+Browser ──HTTPS──► Caddy (TLS) ──► FastAPI (uvicorn)
+                                     ├─ /api/v1/*  auth, bootstrap, transactions, targets, import, dashboard summary, export, admin
+                                     └─ /          shared web UI (apps/web-ui, static)
+                                   PostgreSQL 16 (private Docker network)
 ```
-These are planned code directories, not a working implementation.
 
-## Milestones and acceptance
-- **P0 Shared contract:** schema, import mapping, golden fixture results, approved RBAC.
-- **P1 Infrastructure/security:** migrations, verified authentication, scoped authorization, audit; cross-role tests.
-- **P2 Transactions:** CRUD, import preview/commit, duplicates, optimistic concurrency, export.
-- **P3 Targets:** manual/import all categories; Sales active, others initially empty.
-- **P4 Dashboards:** six views and shared calculation fixture reconciliation.
-- **P5 Production:** CI, TLS, backups/restore, performance/security/accessibility, rollback.
+## 3. Stack decision changes vs v0.1.0 spec
+| Area | v0.1.0 plan | v0.2.0 implementation | Reason |
+|---|---|---|---|
+| Frontend | React + TypeScript + Vite | Shared vanilla HTML/CSS/JS UI | One UI for both editions (identical dashboards, no build step, runs in Apps Script). React migration remains possible later. |
+| ORM/migrations | SQLAlchemy + Alembic | Thin DB-API layer + versioned SQL files (`migrations/*.sql`) | Portable SQLite/PostgreSQL with minimal dependencies |
+| Sessions | TBD | Signed HttpOnly cookie (itsdangerous) + CSRF header | Simple, stateless, revocation via user status re-check |
 
-## Risks
-Unapproved role scopes, source workbook anomalies, generic target FK integrity, hosting/recovery decisions and incomplete tax/currency rules. Production DB must not be publicly exposed.
+## 4. Files
+| Path | Role |
+|---|---|
+| `backend/app/main.py` | FastAPI app, routes, security headers, CSRF, sessions, static UI |
+| `backend/app/service.py` | Business service (mirror of `shared/server-core.js`) |
+| `backend/app/calculations.py` | Python engine (mirror of `shared/calculations.js`), golden-tested |
+| `backend/app/rbac.py` | Role policies (mirror of `shared/rbac.js`) |
+| `backend/app/db.py`, `backend/migrations/` | Database layer and schema |
+| `backend/tests/` | Golden parity + end-to-end API tests |
+| `Dockerfile`, `docker-compose.yml`, `Caddyfile`, `.env.example`, `scripts/backup.sh` | Deployment |
 
-## Edition change history
+## 5. API
+`GET /api/v1/health` · `GET /api/v1/auth/config` · `POST /api/v1/auth/google` · `POST /api/v1/auth/dev` (dev only) · `POST /api/v1/auth/logout` ·
+`GET /api/v1/bootstrap` · `POST /api/v1/transactions` · `PATCH|DELETE /api/v1/transactions/{id}` · `PUT /api/v1/targets` ·
+`POST /api/v1/import/transactions` (CSV/XLSX, preview/commit) · `GET /api/v1/dashboard/summary` · `GET /api/v1/dashboard/time?preset=YTD&year=2026&month=11&mode=yoy` · `GET /api/v1/export/transactions.csv` ·
+`GET|PUT /api/v1/admin/users` · `GET /api/v1/admin/audit`
+
+## 6. Status by milestone
+| Milestone | Status |
+|---|---|
+| P0 Shared contract (schema, mapping, golden fixtures, RBAC) | Implemented; parity tested (JS ↔ Python) |
+| P1 Infrastructure & identity | Implemented: Google ID token sign-in, sessions, CSRF, RBAC, audit. Tested with dev login; **live Google sign-in pending OAuth client** |
+| P2 Transactions & import | Implemented: CRUD, optimistic locking, soft delete, CSV + XLSX import with preview, export. Tested |
+| P3 Targets | Implemented; tested |
+| P4 Dashboards | Implemented; browser E2E against running server (import → targets → dashboards → create transaction) without JS errors under strict CSP |
+| P5 Production hardening | Docker/Compose/Caddy/backups written; **not yet executed**; CI runs tests on SQLite + PostgreSQL |
+
+## 7. Change history
 | Date | Version | Type | Change | Verification | Status |
 |---|---|---|---|---|---|
-| 2026-12-11 | 0.1.0 | Baseline | Initial Professional architecture, requirements and roadmap | Specification only | Planned |
+| 2026-12-11 | 0.1.0 | baseline | Initial specification | Spec only | Planned |
+| 2026-12-11 | 0.2.0 | feature | Full implementation of API, DB, auth, RBAC, import (CSV/XLSX), dashboards via shared UI, deployment files, CI | 18 pytest tests (SQLite) + browser E2E pass | Implemented; PostgreSQL/Docker pending |
+| 2026-12-11 | 0.2.0 | change | Frontend/ORM decisions changed (see §3) | n/a | Implemented |
+| 2026-12-11 | 0.3.0 | feature | Time intelligence + auto-play (shared UI); `GET /api/v1/dashboard/time`; Python mirror of time functions | 20 pytest + browser E2E; server/browser YoY parity on demo data | Implemented; PostgreSQL/Docker still pending |
+| 2026-12-11 | 0.3.1 | decision | Confirmed D8–D11 (MTD = as-of month; YTD = JAN→as-of vs same months last year; "no base"; default YTD vs LY). Python `time_window`/`compare_window` already follow these rules (covered by `test_time_windows_and_compare`) | Docs only; shared test added | Confirmed |
