@@ -1,6 +1,19 @@
 # Changelog
 All notable changes to both editions and the shared business rules.
 
+## Private trial and transaction import (2026-12-21)
+
+- Kept Google navigation inside the Apps Script frame and corrected first deployment instructions. Added a client trial ZIP builder using only generated code, instructions and synthetic CSVs.
+- Both editions support pasted CSV and discard the preview when the user changes the import year or duplicate policy. The file input now covers its drop zone.
+- Both calculation engines reject fractional periods and malformed numeric import values. A blank year still uses the default. Shared examples cover these cases.
+
+## Staging validation (2026-12-21)
+
+- Added a single-account Google preview with synthetic data. Added sheet grid expansion and invalidation of cached identity checks when allowed audiences change.
+- Both editions validate target batches before accepting edits. A blank amount explicitly clears a target. Missing amounts, invalid values and duplicate keys are rejected. Operations imports preserve fields restricted by the edit policy.
+- The Professional API uses the current month in Jakarta by default and reports database outages. Added isolation checks, backup verification and a Compose test.
+- See [staging evidence and release checks](docs/deploy/STAGING.md).
+
 ## HOP integration of 0.3.1 (2026-12-21)
 
 - Restored the complete 0.3.0 project and replaced the temporary time helpers with the full calculation engine. Retained the 0.3.1 decisions and tests. Both engines now report 0.3.1.

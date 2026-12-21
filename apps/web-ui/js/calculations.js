@@ -74,7 +74,7 @@ var SBSCalc = (function () {
 
   function parseMonth(v) {
     if (v === null || v === undefined || v === '') return null;
-    if (isNum(v)) return v >= 1 && v <= 12 ? Math.floor(v) : null;
+    if (isNum(v)) return Number.isInteger(v) && v >= 1 && v <= 12 ? v : null;
     var s = String(v).trim().toUpperCase();
     if (/^\d{1,2}$/.test(s)) { var n = Number(s); return n >= 1 && n <= 12 ? n : null; }
     return MONTH_ALIASES[s] || null;
@@ -130,8 +130,8 @@ var SBSCalc = (function () {
     function err(f, m) { e.push({ field: f, message: m, severity: 'error' }); }
     function warn(f, m) { e.push({ field: f, message: m, severity: 'warning' }); }
     if (!normalizeText(r.transaction_number)) err('transaction_number', 'Transaction number is required');
-    if (!isNum(r.year) || r.year < 2000 || r.year > 2100) err('year', 'Valid year is required');
-    if (!isNum(r.month) || r.month < 1 || r.month > 12) err('month', 'Month must be 1-12');
+    if (!Number.isInteger(r.year) || r.year < 2000 || r.year > 2100) err('year', 'Valid year is required');
+    if (!Number.isInteger(r.month) || r.month < 1 || r.month > 12) err('month', 'Month must be 1-12');
     if (!normalizeText(r.sales_pic)) err('sales_pic', 'Sales PIC is required');
     if (!normalizeText(r.project_status)) err('project_status', 'Project status is required');
     else if (STATUSES.indexOf(normalizeStatus(r.project_status)) < 0) warn('project_status', 'Unrecognised status: ' + r.project_status);
@@ -513,7 +513,7 @@ var SBSCalc = (function () {
     var rows = [], rejected = [];
     for (var i = 1; i < table.length; i++) {
       var src = table[i], r = { source_row: i + 1 };
-      var demNote = null;
+      var demNote = null, malformed = [];
       mapping.forEach(function (f, c) {
         if (!f) return;
         var v = src[c];
@@ -524,7 +524,10 @@ var SBSCalc = (function () {
           var dn = parseNumber(v);
           if (dn === null && normalizeText(v)) demNote = normalizeText(v);
           r.demurrage = dn;
-        } else if (NUMERIC_FIELDS.indexOf(f) >= 0) r[f] = parseNumber(v);
+        } else if (NUMERIC_FIELDS.indexOf(f) >= 0) {
+          r[f] = parseNumber(v);
+          if (r[f] === null && normalizeText(v)) malformed.push(f);
+        }
         else r[f] = normalizeText(v);
       });
       if (demNote) r.demurrage_note = demNote;
@@ -533,12 +536,16 @@ var SBSCalc = (function () {
         if (hasContent) rejected.push({ source_row: i + 1, reason: 'Skipped: no transaction number (summary or note row)' });
         continue;
       }
-      if (!isNum(r.year)) r.year = defaultYear ? Number(defaultYear) : null;
+      if (!isNum(r.year) && malformed.indexOf('year') < 0) r.year = defaultYear ? Number(defaultYear) : null;
       ['sales_pic', 'ownership_company', 'customer_company'].forEach(function (k) { if (r[k]) r[k] = normalizeKey(r[k]); });
       r.project_status = normalizeStatus(r.project_status);
       r.payment_fee_status = normalizeKey(r.payment_fee_status);
       var d = derive(r);
       d._errors = validate(d);
+      malformed.forEach(function (field) {
+        if (!d._errors.some(function (e) { return e.field === field && e.severity === 'error'; }))
+          d._errors.push({ field: field, message: 'Must be numeric', severity: 'error' });
+      });
       rows.push(d);
     }
     return { rows: rows, rejected: rejected, mapping: mapping };

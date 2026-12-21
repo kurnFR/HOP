@@ -34,3 +34,14 @@ jobs:
         env:
           TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql://sbs:sbs@localhost:5432/sbs_test' || '' }}
         run: python -m pytest -q tests
+  compose-staging:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify isolated HTTPS stack and PostgreSQL recovery
+        run: bash tools/check_stack.sh

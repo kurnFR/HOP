@@ -1,5 +1,16 @@
 {
   "_note": "Hand-calculated expectations. Both editions (JS core and Python backend) must reproduce these exactly.",
+  "importValidation": {
+    "table": [
+      ["NUMBER OF TRANSACTION", "NUMBER OF SHIPMENT", "YEAR", "PERIODE", "PIC SALES", "STATUS PROJECT", "FEE", "DEMURRAGE"],
+      ["a", 1, "202X", "DEC", "ANDI", "PENDING", 100],
+      ["b", 1, "2026.5", "DEC", "ANDI", "PENDING", 100],
+      ["c", 1, "", 12, "ANDI", "PENDING", "invalid"],
+      ["d", 1, "", 12, "ANDI", "PENDING", 100, "CQD"],
+      ["e", 1, 2026, 2.5, "ANDI", "PENDING", 10]
+    ],
+    "errorFields": [["year"], ["year"], ["fee"], [], ["month"]]
+  },
   "import": {
     "year": 2026,
     "rows": 6,

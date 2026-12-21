@@ -44,7 +44,7 @@ Browser ──HTTPS──► Caddy (TLS) ──► FastAPI (uvicorn)
 |---|---|
 | P0 Shared contract (schema, mapping, golden fixtures, RBAC) | Implemented; parity tested (JS ↔ Python) |
 | P1 Infrastructure & identity | Implemented: Google ID token sign-in, sessions, CSRF, RBAC, audit. Tested with dev login; **live Google sign-in pending OAuth client** |
-| P2 Transactions & import | Implemented: CRUD, optimistic locking, soft delete, CSV + XLSX import with preview, export. Tested |
+| P2 Transactions & import | Implemented: CRUD, optimistic locking, soft delete, CSV upload or paste, XLSX upload and export. Changing the default year or duplicate policy clears the preview. Tested |
 | P3 Targets | Implemented; tested |
 | P4 Dashboards | Implemented; browser E2E against running server (import → targets → dashboards → create transaction) without JS errors under strict CSP |
 | P5 Production hardening | Docker/Compose/Caddy/backups written; **not yet executed**; CI runs tests on SQLite + PostgreSQL |
@@ -58,3 +58,4 @@ Browser ──HTTPS──► Caddy (TLS) ──► FastAPI (uvicorn)
 | 2026-12-11 | 0.3.0 | feature | Time intelligence + auto-play (shared UI); `GET /api/v1/dashboard/time`; Python mirror of time functions | 20 pytest + browser E2E; server/browser YoY parity on demo data | Implemented; PostgreSQL/Docker still pending |
 | 2026-12-11 | 0.3.1 | decision | Confirmed D8–D11 (MTD = as-of month; YTD = JAN→as-of vs same months last year; "no base"; default YTD vs LY). Python `time_window`/`compare_window` already follow these rules (covered by `test_time_windows_and_compare`) | Docs only; shared test added | Confirmed |
 | 2026-12-21 | 0.3.1 | integration | Restored the backend and fixed PostgreSQL migration persistence | 21 tests passed on each database and the local Chromium workflow passed | Live OAuth and Docker/Caddy pending |
+| 2026-12-21 | 0.3.1 | staging | Current Jakarta reporting defaults, protected imports, readiness check and backup verification | Local PostgreSQL 16, Caddy HTTPS, restore and outage checks | Live Google OAuth and hosted staging pending |

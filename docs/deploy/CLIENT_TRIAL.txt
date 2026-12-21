@@ -1,0 +1,77 @@
+HOP  |  Google Edition
+Private client trial  •  Single owner  •  Synthetic data only
+
+This package creates a separate test dashboard in your own Google account.
+It includes no connection to the developer's spreadsheet or private deployment.
+Use fictional data only. Do not import real transactions into this trial.
+
+WHAT IS INCLUDED
+
+Code.gs contains the complete Google Apps Script for this single-owner trial.
+transactions-template.csv contains the supported import headers.
+sample-transactions.csv contains two fictional shipments to test the importer.
+
+FIRST SETUP
+
+1. Sign into the Google account that should own this trial. Use a dedicated
+   browser profile if you are signed into multiple Google accounts.
+2. Open https://script.google.com/home and create a new standalone project.
+   Name it HOP Client Trial. Keep the project private.
+3. Open Code.gs from the extracted folder in a plain text editor. Copy all
+   the text into the new project's Code.gs, replacing the placeholder.
+   Save the project. No separate HTML file is required.
+4. Select startHop in the function menu and click Run. Review the code,
+   account and requested permissions before authorizing. If your organization
+   blocks the request, contact its Google Workspace administrator.
+   Never send anyone a password or a verification code.
+5. Wait for Execution completed. Bookmark the spreadsheet link in the log.
+   The new HOP - PRIVATE TEST DATA spreadsheet has Transactions, Targets,
+   Users and AuditLog tabs. Leave both files private.
+6. In Apps Script, choose Deploy > New deployment. Select the gear icon
+   next to Select type and choose Web app. Select Execute as Me and
+   Who has access Only myself. If that option is unavailable, stop and
+   review your account policy. Click Deploy and copy the Web app URL
+   ending in /exec. This URL is your dashboard. Bookmark it.
+7. Open the dashboard while signed into the same account. Look for
+   HOP · TEST DATA, the Owner role, and Executive Overview.
+   To find the URL later, use Deploy > Manage deployments > Web app URL.
+
+TRY THE WORKFLOW
+
+* Open Transactions > Add transaction. Use a unique transaction number
+  and select a year, month, sales PIC, shipment quantity and status.
+  Enter DF and freight rate to calculate total business. A DONE shipment
+  needs a fee. Save, then click the row to edit it. Reload and check
+  the change in the Transactions sheet.
+* Open Import Data. Choose sample-transactions.csv, or open it in a text
+  editor, copy the complete text and use Paste CSV > Use CSV. Include
+  the headers. Choose the current trial year as default and keep Skip
+  (keep existing). Select Preview & validate. Review each proposed action.
+  The first run should show 2 new rows and no errors. Commit only after
+  reviewing. Previewing the same file again should skip both existing rows.
+* Select December and YTD. Filter Customer to PT TRIAL DEMO. Expect two
+  transactions and 1.5 invoice equivalents. The DONE row contributes
+  Rp 100,000,000 of business and Rp 2,000,000 in fees. The ON GOING row
+  contributes neither amount to the completed totals. Reset filters after.
+* The sample rows have transaction numbers TRIAL-001 and TRIAL-002.
+  Delete them from Transactions when finished. They remain flagged as
+  deleted in Sheets and the audit log records the actions.
+* Use comma-separated UTF-8 CSV, not an Excel workbook or tab-separated
+  cells. Use plain numbers without currency symbols or thousands separators.
+  Keep identifiers as text. A blank year uses the selected default.
+  Use Update existing only after reviewing a complete replacement row.
+  The matching key is transaction number and year.
+
+HANDOVER CHECKLIST
+
+The client controls the Google account, script, test sheet and dashboard URL.
+Keep the source package separately. Do not grant project or sheet access
+to staff. Administration cannot enable additional sign-ins in this edition.
+
+For a real rollout, first agree on the users, access roles, data retention,
+backup owner and recovery test. Create a separate clean environment without
+seeded transactions. Test access and reconciliation before importing real data.
+This trial does not provide a multi-user or production deployment.
+
+Google Apps Script web app documentation
+https://developers.google.com/apps-script/guides/web

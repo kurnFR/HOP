@@ -20,14 +20,18 @@ function makeRuntime(opts) {
   const books = {};
   let n = 0;
   function Sheet(name) {
-    this.name = name; this.data = [];
+    this.name = name; this.data = []; this.width = 26; this.height = 1000;
   }
   Sheet.prototype.getLastRow = function () { return this.data.length; };
-  Sheet.prototype.getMaxRows = function () { return 1000; };
+  Sheet.prototype.getMaxRows = function () { return this.height; };
+  Sheet.prototype.getMaxColumns = function () { return this.width; };
+  Sheet.prototype.insertColumnsAfter = function (at, count) { assert.equal(at, this.width); this.width += count; };
+  Sheet.prototype.insertRowsAfter = function (at, count) { assert.equal(at, this.height); this.height += count; };
   Sheet.prototype.setFrozenRows = function () {};
   Sheet.prototype.deleteRow = function (r) { this.data.splice(r - 1, 1); };
   Sheet.prototype.getRange = function (r, c, nr, nc) {
     const sh = this; nr = nr || 1; nc = nc || 1;
+    assert.ok(c + nc - 1 <= sh.width && r + nr - 1 <= sh.height, 'outside sheet grid');
     const rng = {
       getValues() { const out = []; for (let i = 0; i < nr; i++) { const row = sh.data[r - 1 + i] || []; const o = []; for (let j = 0; j < nc; j++) o.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); out.push(o); } return out; },
       setValues(v) {
@@ -91,7 +95,7 @@ function makeRuntime(opts) {
     Date, JSON, Math, Number, String, Object, Array, Error, isFinite, encodeURIComponent, decodeURIComponent
   };
   vm.createContext(ctx);
-  for (const f of ['Shared.gs', 'Store.gs', 'Auth.gs', 'Main.gs', 'Setup.gs']) vm.runInContext(fs.readFileSync(path.join(API, f), 'utf8'), ctx, { filename: f });
+  if (!opts.empty) for (const f of ['Shared.gs', 'Store.gs', 'Auth.gs', 'Main.gs', 'Setup.gs']) vm.runInContext(fs.readFileSync(path.join(API, f), 'utf8'), ctx, { filename: f });
   return { ctx, props, books, session, fetchLog };
 }
 
@@ -213,4 +217,87 @@ test('internal errors are not leaked to clients', () => {
   rt.props.DB_SPREADSHEET_ID = 'missing-book';
   const r = call('a.owner.sig', 'bootstrap');
   assert.match(r.error, /^INTERNAL:/);
+});
+
+test('Sheets expands a narrow grid and grows past the last allocated row', () => {
+  const { rt, call } = boot();
+  const sheet = Object.values(rt.books)[0].getSheetByName('Transactions');
+  assert.ok(sheet.width >= rt.ctx.SHEETS_.Transactions.length);
+  sheet.height = 2;
+  const table = rt.ctx.SBSCalc.parseCSV(fs.readFileSync(path.join(FX, 'golden_transactions.csv'), 'utf8'));
+  assert.equal(call('a.owner.sig', 'importTable', {table, year: 2026, commit: true}).data.committed.insert, 6);
+  assert.ok(sheet.height >= 7);
+  assert.equal(call('a.owner.sig', 'bootstrap').data.rows.length, 6);
+});
+
+test('changing allowed audiences invalidates previous cache hits', () => {
+  const { rt, call } = boot();
+  assert.equal(call('a.owner.sig', 'bootstrap').ok, true);
+  rt.props.ALLOWED_AUDIENCES = 'replacement-client';
+  assert.match(call('a.owner.sig', 'bootstrap').error, /not issued/);
+});
+
+test('Google UI proxy forwards the signed-in identity to the actual API handler', () => {
+  const { rt } = boot();
+  let identity = 'a.owner.sig';
+  const ui = {
+    PropertiesService: {getScriptProperties: () => ({getProperty: () => 'https://example.invalid/exec'})},
+    ScriptApp: {getIdentityToken: () => identity},
+    UrlFetchApp: {fetch(url, req) {
+      const body = rt.ctx.doPost({postData: {contents: req.payload}}).body;
+      return {getResponseCode: () => 200, getContentText: () => body};
+    }}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(API, '../ui-project/Main.gs'), 'utf8'), ui);
+  assert.equal(JSON.parse(ui.apiCall('bootstrap', '{}')).data.me.role, 'ADMIN');
+  identity = 'a.stranger.sig';
+  assert.match(JSON.parse(ui.apiCall('bootstrap', '{}')).error, /not registered/);
+});
+
+test('invalid target amounts and duplicate keys leave the entire sheet batch unchanged', () => {
+  const { call } = boot();
+  const item = {target_type: 'SALES', entity: 'ANDI', year: 2026, month: 1, target_amount: 100};
+  const save = targets => call('a.owner.sig', 'saveTargets', {targets});
+  assert.equal(save([item]).data.saved, 1);
+  for (const bad of [{...item, target_amount: 'oops'}, {...item, target_amount: undefined}, {...item, month: 2}]) {
+    assert.match(save([{...item, month: 2}, bad]).error, /VALIDATION/);
+    const current = call('a.owner.sig', 'bootstrap').data.targets;
+    assert.deepEqual(current.map(x => [x.month, x.target_amount]), [[1, 100]]);
+  }
+});
+
+test('single-file private Google preview seeds once, renders and stays owner-only', () => {
+  const {execFileSync} = require('node:child_process');
+  const code = execFileSync('python3', [path.join(__dirname, '../tools/owner_preview.py')], {encoding: 'utf8'});
+  const rt = makeRuntime({owner:'owner@example.invalid', tokens:{}, empty:true});
+  const ctx = rt.ctx;
+  ctx.HtmlService.createHtmlOutput = html => ({html, setTitle(){return this;}, addMetaTag(){return this;}});
+  vm.runInContext(code, ctx);
+  assert.throws(() => ctx.doGet(), /Run startHop/);
+  ctx.startHop();
+  const data = () => JSON.parse(ctx.apiCall('bootstrap', '{}'));
+  const first = data().data;
+  assert.equal(first.me.role, 'ADMIN');
+  assert.ok(first.rows.length > 200 && first.targets.length === 144);
+  ctx.startHop();
+  assert.equal(data().data.rows.length, first.rows.length);
+  assert.equal(Object.keys(rt.books).length, 1);
+  assert.match(ctx.doGet().html, /SBS_FORCE_MODE = 'google'/);
+  assert.match(ctx.doGet().html, /<base target="_self">/);
+  const table = ctx.SBSCalc.parseCSV(fs.readFileSync(path.join(FX, 'trial_transactions.csv'), 'utf8'));
+  const importTrial = commit => JSON.parse(ctx.apiCall('importTable', JSON.stringify({
+    table, mode: 'skip', year: 2026, commit
+  }))).data;
+  assert.equal(importTrial(false).summary.insert, 2);
+  assert.equal(data().data.rows.length, first.rows.length);
+  assert.deepEqual(importTrial(true).committed, {insert: 2, update: 0});
+  assert.equal(importTrial(false).summary.skip, 2);
+  const trial = data().data.rows.filter(row => row.customer_company === 'PT TRIAL DEMO');
+  assert.equal(ctx.SBSCalc.invoiceEquivalents(trial), 1.5);
+  assert.equal(trial.find(r => r.project_status === 'DONE').total_business, 100000000);
+  rt.session.active = rt.session.effective = 'other@example.invalid';
+  assert.throws(() => ctx.startHop(), /Owner only/);
+  assert.throws(() => ctx.doGet(), /Owner only/);
+  assert.match(data().error, /Owner only/);
+  assert.equal(data().data, undefined);
 });

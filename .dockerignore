@@ -1,0 +1,11 @@
+**
+!apps/
+!apps/web-ui/
+!apps/web-ui/**
+!apps/professional/
+!apps/professional/backend/
+!apps/professional/backend/requirements.txt
+!apps/professional/backend/app/
+!apps/professional/backend/app/*.py
+!apps/professional/backend/migrations/
+!apps/professional/backend/migrations/*.sql

@@ -218,3 +218,24 @@ test('time compare: MoM growth, pp change for ratios, null growth without a base
   assert.equal(ytd.change.fee, null);
   assert.equal(C.timeSeries(rows, targets, 'fee', 202604, 3).map(x => x.value).join(), '0,20000000,12000000');
 });
+
+test('Operations import updates apply the same field limits as editing', () => {
+  const { core, u, store } = setup();
+  const row = table[1].slice();
+  row[4] = 'CHANGED'; row[17] = '100'; row[20] = '200'; row[27] = 'Delayed';
+  const before = {...store.getRows()[0]};
+  const result = core.importTable(u('ops@x.com'), [table[0], row], 2026, 'update', true);
+  assert.equal(result.committed.update, 1);
+  const after = store.getRows()[0];
+  for (const k of ['fee', 'sales_pic', 'total_business']) assert.equal(after[k], before[k]);
+  assert.equal(after.issue, 'Delayed');
+  assert.equal(after.version, before.version + 1);
+});
+
+test('import rejects malformed year and amounts, retains blank year fallback and demurrage text', () => {
+  const { table, errorFields } = expected.importValidation;
+  const rows = C.mapImportRows(table, expected.import.year).rows;
+  assert.deepEqual(rows.map(r => r._errors.filter(e => e.severity === 'error').map(e => e.field)), errorFields);
+  assert.equal(rows[3].year, expected.import.year);
+  assert.equal(rows[3].demurrage_note, 'CQD');
+});

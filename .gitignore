@@ -24,3 +24,5 @@ __pycache__/
 *.pyc
 shots/
 .DS_Store
+/HOP-Google-Preview.txt
+/HOP-Google-Client-Trial.zip

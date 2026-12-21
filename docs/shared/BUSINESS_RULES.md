@@ -4,6 +4,10 @@ These rules are the single source of truth for **both editions**.
 Implemented in `shared/calculations.js` (Google Edition + browser) and `apps/professional/backend/app/calculations.py` (Professional Edition).
 Both engines must pass the hand-calculated golden fixtures in `shared/fixtures/`. **Any rule change requires updating both engines, `expected_results.json`, this file and the changelog.**
 
+## Transaction imports
+
+Use a whole year from 2000 through 2100 and a month from 1 through 12 or a supported month name. Only an absent or blank year inherits the default year. Reject a row if a supplied numeric field cannot be parsed. The demurrage column also accepts a text note such as CQD. A changed import year or duplicate policy invalidates the preview. Both engines check the same examples in `expected_results.json`.
+
 ## Realization and achievement
 
 | # | Rule | Status |

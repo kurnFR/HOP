@@ -165,12 +165,13 @@ class Service:
             raise forbidden('Only administrators can change targets')
         if len(items) > 2000:
             raise ApiError(422, 'VALIDATION', 'Too many targets in one request (max 2000)')
+        seen = set()
         saved = removed = 0
         with self.db.session(write=True) as s:
             for t in items:
                 ttype, entity = C.normalize_key(t.get('target_type')), C.normalize_key(t.get('entity'))
                 try:
-                    year, month = int(t.get('year')), int(t.get('month'))
+                    year, month = int(str(t.get('year'))), int(str(t.get('month')))
                 except (TypeError, ValueError):
                     raise ApiError(422, 'VALIDATION', f'Invalid target period for {entity}')
                 if ttype not in C.TARGET_TYPES:
@@ -179,9 +180,13 @@ class Service:
                     raise ApiError(422, 'VALIDATION', 'Target entity is required')
                 if not (2000 <= year <= 2100 and 1 <= month <= 12):
                     raise ApiError(422, 'VALIDATION', f'Invalid target period for {entity}')
+                key = (ttype, entity, year, month)
+                if key in seen:
+                    raise ApiError(422, 'VALIDATION', f'Duplicate target for {entity} {year}-{month}')
+                seen.add(key)
                 raw = t.get('target_amount')
                 amount = None if raw in (None, '') else C.parse_number(raw)
-                if amount is not None and not amount > 0:
+                if 'target_amount' not in t or (raw not in (None, '') and (amount is None or not amount > 0)):
                     raise ApiError(422, 'VALIDATION', f'Target for {entity} {year}-{month} must be greater than zero')
                 cur = s.one('SELECT id FROM targets WHERE target_type = ? AND entity = ? AND year = ? AND month = ?', (ttype, entity, year, month))
                 if amount is None:
@@ -238,17 +243,14 @@ class Service:
                 if action not in ('insert', 'update'):
                     continue
                 rec = {k: v for k, v in r.items() if not k.startswith('_') and k in TX_COLUMNS}
+                rec = R.authorize_write(user, match, rec)
                 rec.update(updated_at=now, updated_by=user['email'], deleted=False)
                 if action == 'update':
                     rec.update(id=match['id'], version=int(match['version']) + 1, created_at=match['created_at'], created_by=match['created_by'])
-                    if not p['seeFee']:
-                        rec['fee'], rec['payment_fee_status'] = match['fee'], match['payment_fee_status']
                     self._update(s, rec, match['version'])
                     done['update'] += 1
                 else:
                     rec.update(id=str(uuid.uuid4()), version=1, created_at=now, created_by=user['email'])
-                    if not p['seeFee']:
-                        rec['fee'], rec['payment_fee_status'] = None, ''
                     self._insert(s, rec)
                     done['insert'] += 1
             self._audit(s, user, 'IMPORT', 'transaction', '',
