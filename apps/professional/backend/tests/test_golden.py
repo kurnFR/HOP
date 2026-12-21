@@ -72,3 +72,12 @@ def test_time_windows_and_compare():
     assert y['compareLabel'] == EXP['time']['MONTH_yoy']['compareLabel'] and all(y['change'][k] is None for k in EXP['time']['MONTH_yoy']['change'])
     ytd = C.time_compare(ROWS, TARGETS, 'YTD', 2026, 4, 'yoy')
     assert ytd['label'] == EXP['time']['YTD_yoy']['label'] and all(ytd['current'][k] == v for k, v in EXP['time']['YTD_yoy']['current'].items())
+
+
+def test_transaction_import_validation_parity():
+    case = EXP['importValidation']
+    rows = C.map_import_rows(case['table'], EXP['import']['year'])['rows']
+    assert [[e['field'] for e in row['_errors'] if e['severity'] == 'error']
+            for row in rows] == case['errorFields']
+    assert rows[3]['year'] == EXP['import']['year']
+    assert rows[3]['demurrage_note'] == 'CQD'

@@ -100,7 +100,7 @@ def parse_month(v):
     if v is None or v == '':
         return None
     if is_num(v):
-        return int(v) if 1 <= v <= 12 else None
+        return int(v) if 1 <= v <= 12 and int(v) == v else None
     s = str(v).strip().upper()
     if re.fullmatch(r'\d{1,2}', s):
         n = int(s)
@@ -170,10 +170,10 @@ def validate(r: dict) -> list[dict]:
     if not normalize_text(r.get('transaction_number')):
         err('transaction_number', 'Transaction number is required')
     y = r.get('year')
-    if not is_num(y) or y < 2000 or y > 2100:
+    if not is_num(y) or not 2000 <= y <= 2100 or int(y) != y:
         err('year', 'Valid year is required')
     m = r.get('month')
-    if not is_num(m) or m < 1 or m > 12:
+    if not is_num(m) or not 1 <= m <= 12 or int(m) != m:
         err('month', 'Month must be 1-12')
     if not normalize_text(r.get('sales_pic')):
         err('sales_pic', 'Sales PIC is required')
@@ -331,6 +331,7 @@ def map_import_rows(table, default_year=None):
     for i, src in enumerate(table[1:], start=2):
         r: dict[str, Any] = {'source_row': i}
         dem_note = None
+        malformed = []
         for c, f in enumerate(mapping):
             if not f:
                 continue
@@ -348,6 +349,8 @@ def map_import_rows(table, default_year=None):
                 r[f] = dn
             elif f in IMPORT_NUMERIC:
                 r[f] = parse_number(v)
+                if r[f] is None and normalize_text(v):
+                    malformed.append(f)
             else:
                 r[f] = normalize_text(v)
         if dem_note:
@@ -356,10 +359,8 @@ def map_import_rows(table, default_year=None):
             if any(x is not None and str(x).strip() != '' for x in src):
                 rejected.append({'source_row': i, 'reason': 'Skipped: no transaction number (summary or note row)'})
             continue
-        if not is_num(r.get('year')):
-            r['year'] = int(default_year) if default_year else None
-        else:
-            r['year'] = int(r['year'])
+        if r.get('year') is None and 'year' not in malformed:
+            r['year'] = parse_number(default_year)
         for k in ('sales_pic', 'ownership_company', 'customer_company'):
             if r.get(k):
                 r[k] = normalize_key(r[k])
@@ -367,6 +368,9 @@ def map_import_rows(table, default_year=None):
         r['payment_fee_status'] = normalize_key(r.get('payment_fee_status'))
         d = derive(r)
         d['_errors'] = validate(d)
+        for field in malformed:
+            if not any(e['field'] == field and e['severity'] == 'error' for e in d['_errors']):
+                d['_errors'].append({'field': field, 'message': 'Must be numeric', 'severity': 'error'})
         rows.append(d)
     return {'rows': rows, 'rejected': rejected, 'mapping': mapping}
 
@@ -384,9 +388,6 @@ def clean_input(inp: dict) -> dict:
             r[f] = normalize_key(r[f])
     if inp.get('month') and not is_num(r.get('month')):
         r['month'] = parse_month(inp.get('month'))
-    for k in ('year', 'month'):
-        if is_num(r.get(k)):
-            r[k] = int(r[k])
     r['project_status'] = normalize_status(r.get('project_status'))
     return r
 

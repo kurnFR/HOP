@@ -1,6 +1,12 @@
 # Changelog
 All notable changes to both editions and the shared business rules.
 
+## Private trial and transaction import (2026-12-21)
+
+- Kept Google navigation inside the Apps Script frame and corrected first deployment instructions. Added a client trial ZIP builder using only generated code, instructions and synthetic CSVs.
+- Both editions support pasted CSV and discard the preview when the user changes the import year or duplicate policy. The file input now covers its drop zone.
+- Both calculation engines reject fractional periods and malformed numeric import values. A blank year still uses the default. Shared examples cover these cases.
+
 ## Staging validation (2026-12-21)
 
 - Added a single-account Google preview with synthetic data. Added sheet grid expansion and invalidation of cached identity checks when allowed audiences change.

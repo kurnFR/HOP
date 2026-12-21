@@ -231,3 +231,11 @@ test('Operations import updates apply the same field limits as editing', () => {
   assert.equal(after.issue, 'Delayed');
   assert.equal(after.version, before.version + 1);
 });
+
+test('import rejects malformed year and amounts, retains blank year fallback and demurrage text', () => {
+  const { table, errorFields } = expected.importValidation;
+  const rows = C.mapImportRows(table, expected.import.year).rows;
+  assert.deepEqual(rows.map(r => r._errors.filter(e => e.severity === 'error').map(e => e.field)), errorFields);
+  assert.equal(rows[3].year, expected.import.year);
+  assert.equal(rows[3].demurrage_note, 'CQD');
+});

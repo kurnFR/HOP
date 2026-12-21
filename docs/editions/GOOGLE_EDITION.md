@@ -1,6 +1,6 @@
 # Google Edition | Living baseline
 
-> **Version:** 0.3.1 · **Updated:** 2026-12-21 · **Status:** Implemented and tested in a simulated Apps Script runtime; **live Google deployment (G0) pending**
+> **Version:** 0.3.1 · **Updated:** 2026-12-21 · **Status:** Owner-only preview verified on Google with synthetic data. **Multi-account G0 pending**
 >
 > **Maintenance rule:** update this file, the shared docs and `CHANGELOG.md` with every feature, fix, configuration or decision change. Mark items *Planned*, *Implemented*, *Tested (automated)* or *Verified live*. Never mark something verified without evidence.
 
@@ -38,7 +38,7 @@ Alternative **WORKSPACE mode**: one project for same-domain users using `Session
 |---|---|---|
 | G0 Identity & security | Two-project proxy, ID token verification, allowlist, private sheet | **Implemented; tested (simulated)**. Live check pending, see `docs/deploy/GOOGLE_DEPLOY.md` |
 | G1 Data foundation | Tabs, typed storage, locks, versions, audit, plain-text formats | Implemented; tested (simulated) |
-| G2 Transactions & import | CRUD, scoped reads, CSV import with preview, reconciliation flags | Implemented; tested |
+| G2 Transactions & import | CRUD, scoped reads, CSV upload or paste with preview, reconciliation flags | Verified with pasted CSV in the private trial. File picker tested locally |
 | G3 Targets | Monthly targets for 3 types, grid entry, CSV import, Not Set | Implemented; tested |
 | G4 Dashboards | 6 dashboards, drill-downs, animations, responsive | Implemented; UI smoke-tested in headless Chromium (demo mode) |
 | G5 Release | Backups (daily copy), deployment guide | Implemented; **live quota/performance test pending** |

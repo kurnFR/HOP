@@ -18,7 +18,25 @@ with sync_playwright() as p:
     pg.wait_for_selector('.sidebar')
     # import demo transactions through the UI
     pg.evaluate("location.hash='#/import'"); pg.wait_for_selector('#impFile', state='attached')
-    pg.set_input_files('#impFile', str(FX / 'demo_transactions_2026.csv'))
+    # Paste and validate the trial CSV. Changing either setting must invalidate the preview.
+    pg.click('#impPaste')
+    pg.fill('#csvText', (FX / 'trial_transactions.csv').read_text(encoding='utf-8-sig'))
+    pg.click('#useCsv')
+    pg.fill('#impYear', '2026')
+    pg.click('#impPreview')
+    pg.wait_for_selector('#impCommit')
+    assert '2 rows' in pg.inner_text('#impCommit')
+    pg.select_option('#impMode', 'update')
+    assert pg.locator('#impCommit').count() == 0
+    pg.select_option('#impMode', 'skip')
+    pg.click('#impPreview')
+    pg.wait_for_selector('#impCommit')
+    pg.fill('#impYear', '2025')
+    assert pg.locator('#impCommit').count() == 0
+    pg.fill('#impYear', '2026')
+    with pg.expect_file_chooser() as choice:
+        pg.click('#impFile')
+    choice.value.set_files(str(FX / 'demo_transactions_2026.csv'))
     pg.click('#impPreview'); pg.wait_for_selector('#impCommit'); pg.screenshot(path=str(OUT / 'pro-import-preview.png'))
     pg.click('#impCommit'); pg.locator('.toast.ok', has_text='Imported').first.wait_for(timeout=20000)
     # import targets through the Targets page

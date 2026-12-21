@@ -861,18 +861,32 @@
   function viewImport(v) {
     var st = S.imp;
     v.innerHTML = '<div class="grid"><section class="card span-5"><div class="card-h"><div><h3>1 · Choose file</h3><p>Uses the workbook layout (renamed headers I/J/P/Q supported)</p></div></div>' +
-      '<label class="drop" id="drop" tabindex="0">' + ic('import') + '<p><b>Drop CSV' + (S.mode === 'rest' ? ' or Excel (.xlsx)' : '') + ' here</b> or click to browse</p><p class="muted" id="fileName">' + (st && st.file ? h(st.file.name) : 'No file selected') + '</p>' +
-      '<input type="file" id="impFile" accept=".csv' + (S.mode === 'rest' ? ',.xlsx' : '') + '" hidden></label>' +
+      '<label class="drop" id="drop">' + ic('import') + '<p><b>Drop CSV' + (S.mode === 'rest' ? ' or Excel (.xlsx)' : '') + ' here</b> or click to browse</p><p class="muted" id="fileName">' + (st && st.file ? h(st.file.name) : 'No file selected') + '</p>' +
+      '<input type="file" id="impFile" aria-label="Choose import file" accept=".csv' + (S.mode === 'rest' ? ',.xlsx' : '') + '"></label>' +
       '<div class="form-grid" style="margin-top:12px"><label class="f">Default year (if file has no YEAR column)<input class="inp" type="number" id="impYear" value="' + (st ? st.year : S.filters.year) + '"></label>' +
       '<label class="f">Existing transaction numbers<select class="inp" id="impMode">' + opts([{ v: 'skip', l: 'Skip (keep existing)' }, { v: 'update', l: 'Update existing' }], st ? st.mode : 'skip') + '</select></label></div>' +
-      '<div class="toolbar" style="margin-top:12px"><button class="btn primary" id="impPreview"' + (st && st.file ? '' : ' disabled') + '>Preview & validate</button><button class="btn" id="impTpl">' + ic('download') + 'CSV template</button></div>' +
+      '<div class="toolbar" style="margin-top:12px"><button class="btn primary" id="impPreview"' + (st && st.file ? '' : ' disabled') + '>Preview & validate</button><button class="btn" id="impTpl">' + ic('download') + 'CSV template</button><button class="btn" id="impPaste">Paste CSV</button></div>' +
       (S.mode !== 'rest' ? '<p class="note">Excel: open the workbook, <b>File › Save As › CSV (UTF-8)</b> for the data sheet, then import the CSV. Year is taken from the YEAR column or the default above.</p>' : '') +
       '</section><section class="card span-7"><div class="card-h"><div><h3>2 · Review</h3><p>Nothing is saved until you commit</p></div></div><div id="impResult">' +
       (st && st.result ? '' : '<div class="empty">Preview results appear here</div>') + '</div></section></div>';
     var inp = $('#impFile'), drop = $('#drop');
-    function setFile(f) { S.imp = { file: f, year: Number($('#impYear').value), mode: $('#impMode').value }; viewImport(v); }
+    function setFile(f) { if (S.imp && S.imp.busy) return; S.imp = { file: f, year: Number($('#impYear').value), mode: $('#impMode').value }; viewImport(v); }
     inp.addEventListener('change', function () { if (this.files[0]) setFile(this.files[0]); });
-    drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inp.click(); } });
+    $('#impPaste').addEventListener('click', function () {
+      modal('Paste CSV', '<label class="f">CSV text with column headers<textarea id="csvText" class="inp" rows="10" spellcheck="false"></textarea></label><p class="note">Use comma-separated text with a header row. Review the preview before committing.</p>',
+        '<button class="btn" data-close>Cancel</button><button class="btn primary" id="useCsv">Use CSV</button>',
+        function (m) {
+          $('#useCsv', m).addEventListener('click', function () {
+            var text = $('#csvText', m).value;
+            var table = C.parseCSV(text);
+            if (table.length < 2 || C.mapHeaders(table[0]).indexOf('transaction_number') < 0)
+              return toast('Include a transaction number column and at least one data row.', 'error');
+            closeModal();
+            setFile(new File([text], 'pasted-transactions.csv', { type: 'text/csv' }));
+          });
+        });
+      $('#csvText').focus();
+    });
     ['dragover', 'dragenter'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
     ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function () { drop.classList.remove('over'); }); });
     drop.addEventListener('drop', function (e) { e.preventDefault(); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
@@ -881,15 +895,47 @@
         'FREIGHT DESCRIPTION', 'FREIGHT RATE', 'CUSTOMER COMPANY', 'CUSTOMER NAME', 'FEE', 'PAYMENT FEE', 'STATUS PROJECT', 'TOTAL BUSINESS', 'PRORATE', 'DEMURRAGE', 'STAY POL', 'STAY POD', 'TOTAL STAY', 'PERFORMANCE SHIPMENT', 'ISSUE', 'KETERANGAN'].join(','));
     });
     $('#impPreview').addEventListener('click', function () { run(false); });
+    function invalidatePreview() {
+      if (!S.imp || S.imp.busy) return;
+      S.imp.year = Number($('#impYear').value);
+      S.imp.mode = $('#impMode').value;
+      S.imp.result = null;
+      $('#impResult').textContent = 'Settings changed. Preview again before importing.';
+    }
+    $('#impYear').addEventListener('input', invalidatePreview);
+    $('#impMode').addEventListener('change', invalidatePreview);
+    function setBusy(busy) {
+      ['#impYear', '#impMode', '#impFile', '#impPaste', '#impPreview', '#impCommit'].forEach(function (id) {
+        var input = $(id);
+        if (input) input.disabled = busy;
+      });
+    }
+    if (st && st.busy) setBusy(true);
     function run(commit) {
-      var s = S.imp; s.year = Number($('#impYear').value); s.mode = $('#impMode').value;
-      var btn = commit ? $('#impCommit') : $('#impPreview'); if (btn) { btn.disabled = true; btn.textContent = commit ? 'Importing…' : 'Validating…'; }
+      var s = S.imp;
+      if (!s || s.busy) return;
+      var year = Number($('#impYear').value), mode = $('#impMode').value;
+      if (commit && (!s.result || s.year !== year || s.mode !== mode)) return invalidatePreview();
+      if (!commit) {
+        s.result = null;
+        s.year = year;
+        s.mode = mode;
+        $('#impResult').textContent = 'Validating…';
+      }
+      s.busy = true;
+      setBusy(true);
       A.importFile(s.file, s.year, s.mode, commit).then(function (res) {
+        s.busy = false;
         if (commit) {
           toast('Imported: ' + res.committed.insert + ' new, ' + res.committed.update + ' updated', 'ok'); S.imp = null; load(true); return;
         }
-        s.result = res; renderResult();
-      }).catch(function (e) { toast(errMsg(e), 'error'); if (btn) { btn.disabled = false; btn.textContent = commit ? 'Commit import' : 'Preview & validate'; } });
+        s.result = res;
+        if (S.page === 'import' && S.imp === s) viewImport(v);
+      }).catch(function (e) {
+        s.busy = false; s.result = null;
+        if (S.page === 'import' && S.imp === s) viewImport(v);
+        toast(errMsg(e), 'error');
+      });
     }
     function renderResult() {
       var res = S.imp.result, sm = res.summary, box = $('#impResult');

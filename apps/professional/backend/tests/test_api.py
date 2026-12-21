@@ -223,3 +223,20 @@ def test_google_login_boundary(monkeypatch):
     assert client.get('/api/v1/bootstrap').status_code == 200
     assert client.post('/api/v1/auth/logout', headers=H).status_code == 200
     assert client.get('/api/v1/bootstrap').status_code == 401
+
+
+def test_invalid_period_and_amount_cannot_be_silently_imported(admin):
+    csv = (b'NUMBER OF TRANSACTION,NUMBER OF SHIPMENT,YEAR,PERIODE,PIC SALES,STATUS PROJECT,FEE\n'
+           b'BAD-Y,1,202X,DEC,ANDI,PENDING,100\nBAD-F,1,2026,DEC,ANDI,PENDING,bad\n')
+    for commit in ('false', 'true'):
+        response = admin.post('/api/v1/import/transactions', headers=H,
+                              files={'file': ('trial.csv', csv, 'text/csv')},
+                              data={'year': '2026', 'commit': commit})
+        assert response.status_code == 200, response.text
+        assert response.json()['summary']['reject'] == 2
+        assert response.json()['summary']['insert'] == 0
+    for year, month in [(2026.5, 1), (2026, 1.5)]:
+        response = admin.post('/api/v1/transactions', headers=H, json={
+            'transaction_number': 'BAD-DATE', 'year': year, 'month': month,
+            'sales_pic': 'ANDI', 'project_status': 'PENDING', 'number_of_shipment': 1})
+        assert response.status_code == 422, response.text

@@ -3,7 +3,7 @@
  1. Create a new standalone project at https://script.google.com/home. Keep it private.
  2. Replace all of Code.gs with this entire file, then save.
  3. Select startHop and click Run. Review the permissions and authorize with your Google account.
- 4. Select Deploy > Test deployments > Web app. Open the test URL with the same account.
+ 4. Deploy > New deployment > Web app. Execute as Me, access Only myself. Open /exec with the same account.
  Do not share this project or the test spreadsheet. No production deployment is required.
 */
 
@@ -30,7 +30,7 @@ function startHop() {
     });
     SpreadsheetApp.flush();
     props.setProperty('HOP_SEEDED', 'yes');
-    console.log('Ready. Open Deploy > Test deployments > Web app using this Google account.');
+    console.log('Ready. For a first deployment, select Web app, execute as Me, access Only myself.');
   } finally {
     lock.releaseLock();
   }

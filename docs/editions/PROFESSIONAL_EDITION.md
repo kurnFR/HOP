@@ -44,7 +44,7 @@ Browser ──HTTPS──► Caddy (TLS) ──► FastAPI (uvicorn)
 |---|---|
 | P0 Shared contract (schema, mapping, golden fixtures, RBAC) | Implemented; parity tested (JS ↔ Python) |
 | P1 Infrastructure & identity | Implemented: Google ID token sign-in, sessions, CSRF, RBAC, audit. Tested with dev login; **live Google sign-in pending OAuth client** |
-| P2 Transactions & import | Implemented: CRUD, optimistic locking, soft delete, CSV + XLSX import with preview, export. Tested |
+| P2 Transactions & import | Implemented: CRUD, optimistic locking, soft delete, CSV upload or paste, XLSX upload and export. Changing the default year or duplicate policy clears the preview. Tested |
 | P3 Targets | Implemented; tested |
 | P4 Dashboards | Implemented; browser E2E against running server (import → targets → dashboards → create transaction) without JS errors under strict CSP |
 | P5 Production hardening | Docker/Compose/Caddy/backups written; **not yet executed**; CI runs tests on SQLite + PostgreSQL |

@@ -30,7 +30,7 @@ def outputs():
     out[GOOGLE / 'api-project' / 'Shared.gs'] = gs
 
     body = (UI / 'index.html').read_text(encoding='utf-8')
-    body = body.replace('<link rel="stylesheet" href="css/app.css">', "<?!= include('Styles'); ?>\n  <base target=\"_top\">")
+    body = body.replace('<link rel="stylesheet" href="css/app.css">', "<?!= include('Styles'); ?>\n  <base target=\"_self\">")
     body = re.sub(r'\s*<script src="js/[^"]+"></script>', '', body)
     includes = '\n  <script>window.SBS_FORCE_MODE = \'google\';</script>\n' + ''.join(
         "  <?!= include('%s'); ?>\n" % name for name, _ in UI_SCRIPTS)

@@ -283,6 +283,18 @@ test('single-file private Google preview seeds once, renders and stays owner-onl
   assert.equal(data().data.rows.length, first.rows.length);
   assert.equal(Object.keys(rt.books).length, 1);
   assert.match(ctx.doGet().html, /SBS_FORCE_MODE = 'google'/);
+  assert.match(ctx.doGet().html, /<base target="_self">/);
+  const table = ctx.SBSCalc.parseCSV(fs.readFileSync(path.join(FX, 'trial_transactions.csv'), 'utf8'));
+  const importTrial = commit => JSON.parse(ctx.apiCall('importTable', JSON.stringify({
+    table, mode: 'skip', year: 2026, commit
+  }))).data;
+  assert.equal(importTrial(false).summary.insert, 2);
+  assert.equal(data().data.rows.length, first.rows.length);
+  assert.deepEqual(importTrial(true).committed, {insert: 2, update: 0});
+  assert.equal(importTrial(false).summary.skip, 2);
+  const trial = data().data.rows.filter(row => row.customer_company === 'PT TRIAL DEMO');
+  assert.equal(ctx.SBSCalc.invoiceEquivalents(trial), 1.5);
+  assert.equal(trial.find(r => r.project_status === 'DONE').total_business, 100000000);
   rt.session.active = rt.session.effective = 'other@example.invalid';
   assert.throws(() => ctx.startHop(), /Owner only/);
   assert.throws(() => ctx.doGet(), /Owner only/);
