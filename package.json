@@ -1,0 +1,12 @@
+{
+  "name": "shipping-business-system",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Shipping Business System - Google Edition and Professional Edition sharing one dashboard UI",
+  "scripts": {
+    "build": "python tools/build.py",
+    "test": "node --test tests/*.test.js",
+    "demo-data": "node tools/make_demo_csv.js"
+  },
+  "engines": { "node": ">=18" }
+}
