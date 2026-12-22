@@ -23,11 +23,18 @@ python tools/build.py          # copies shared code + UI into both Apps Script f
    *Faster alternative:* install [clasp](https://github.com/google/clasp), `clasp create --type standalone --rootDir apps/google/api-project`, then `clasp push`.
 4. Select `setup` in the Run menu → **Run** → authorize. The log prints the URL of the new private spreadsheet. You are registered as **ADMIN**.
 5. **Deploy → New deployment → Web app**: Execute as **Me**, Who has access **Anyone** → Deploy. Copy the `/exec` URL.
-6. Optional: run `installDailyBackup` (daily 02:00 spreadsheet copy; set Script Property `BACKUP_RETENTION_DAYS`, default `30`, to prune older copies automatically) and `healthCheck` to verify tabs, owner ADMIN record, and `ALLOWED_AUDIENCES`.
+6. Run `healthCheck` after connecting the UI. Check the owner ADMIN, expected tab headers and configured audience. The backup trigger is optional. A clock trigger flag indicates that a trigger exists. Check the Triggers page for its schedule.
+
+### Optional backups for the multi-user API
+
+- Use the updated API manifest including the [advanced Drive service](https://developers.google.com/apps-script/guides/services/advanced) v3 and the `drive.file` scope. Standard Google Cloud projects also require the Drive API to be enabled. The deploying owner must review and authorize the added permission. The service needs access to the source spreadsheet created by this project.
+- In a separate staging project, use a synthetic sheet. Run `backupDatabase` as the owner and verify the copy in My Drive. Check sharing and test recovery separately before scheduling. Run `installDailyBackup` only when ready to schedule a daily copy around 02:00 Jakarta time.
+- `BACKUP_RETENTION_DAYS` defaults to 30. Use 0 to disable pruning. Invalid settings stop the job. After a successful copy, only older owner-held spreadsheets with the matching private backup tag for this database are moved to trash. Untagged legacy copies remain untouched. Review those separately.
+- The one-account trial has its own read-only health check. It does not request Drive backup access or install triggers.
 
 ## 2. UI project
 1. New project `SBS UI`; add all files from `apps/google/ui-project/` (`appsscript.json`, `Main.gs`, `Index.html`, `Styles.html`, `Js*.html`).
-2. Project Settings → **Script Properties** → add `API_URL` = the API `/exec` URL.
+2. Project Settings → **Script Properties** → add `API_URL` = the canonical API URL `https://script.google.com/macros/s/DEPLOYMENT_ID/exec` without query parameters.
 3. Run `setupShowIdentity` once → authorize → copy the **aud** value from the log.
 4. **Deploy → New deployment → Web app**: Execute as **User accessing the web app**, Who has access **Anyone with Google account**. Copy this URL. This is the app link you share with users.
 
@@ -47,6 +54,7 @@ To try it with fictional data first, import `shared/fixtures/demo_transactions_2
 - [ ] Edits from two browsers on the same row produce a "changed by …" conflict message.
 
 ## Notes and limits
+- Local token checks can reject claims early. Only a verified Google result or its unexpired cache entry permits access. Treat `UNAVAILABLE` as a temporary provider failure. Google [recommends a verified library for production](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token). Keep this tokeninfo-based proxy in staging.
 - Users see Google's **"unverified app"** screen the first time (UI asks for email + external request scopes). Review the app owner and scopes before authorizing. Stop if your organization blocks access. Publishing/verifying the OAuth app removes this; unverified apps have a user cap.
 - Each request makes one extra hop (UI → API) and the first token check calls Google (cached ~10 min). Expect ~1–3 s per action.
 - Apps Script quotas apply (execution time, UrlFetch calls per day). Suitable for small teams and a few thousand rows. Move to the Professional Edition when this becomes limiting.

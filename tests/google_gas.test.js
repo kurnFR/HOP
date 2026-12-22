@@ -66,6 +66,7 @@ function makeRuntime(opts) {
   const cache = {};
   const ctx = {
     console: { log() {}, error() {} },
+    ScriptApp: { getProjectTriggers: () => [], EventType: { CLOCK: "CLOCK" } },
     SpreadsheetApp: {
       create(nm) { const id = 'book' + (++n); books[id] = new Book(id, nm); return books[id]; },
       openById(id) { if (!books[id]) throw new Error('not found'); return books[id]; },
@@ -280,6 +281,10 @@ test('single-file private Google preview seeds once, renders and stays owner-onl
   const data = () => JSON.parse(ctx.apiCall('bootstrap', '{}'));
   const first = data().data;
   assert.equal(first.me.role, 'ADMIN');
+  assert.equal(ctx.healthCheck().ok, true);
+  assert.equal(ctx.healthCheck().authMode, 'PRIVATE');
+  assert.equal(typeof ctx.backupDatabase, 'undefined');
+  assert.match(JSON.parse(ctx.apiCall('bootstrap', '{bad')).error, /^BAD_REQUEST:/);
   assert.ok(first.rows.length > 200 && first.targets.length === 144);
   ctx.startHop();
   assert.equal(data().data.rows.length, first.rows.length);
@@ -300,6 +305,7 @@ test('single-file private Google preview seeds once, renders and stays owner-onl
   rt.session.active = rt.session.effective = 'other@example.invalid';
   assert.throws(() => ctx.startHop(), /Owner only/);
   assert.throws(() => ctx.doGet(), /Owner only/);
+  assert.throws(() => ctx.healthCheck(), /Owner only/);
   assert.match(data().error, /Owner only/);
   assert.equal(data().data, undefined);
 });
@@ -356,12 +362,102 @@ test('healthCheck reports deployment status and backupDatabase prunes expired ba
   assert.equal(ok.ownerAdminActive, true);
   assert.equal(ok.tabsFound, ok.tabsExpected);
 
+  assert.equal(ok.retentionDays, 30);
+  assert.equal(ok.dailyBackupTrigger, false);
+  const db = rt.props.DB_SPREADSHEET_ID;
+  const file = (id, days, fields) => ({
+    id, ownedByMe: true, mimeType: 'application/vnd.google-apps.spreadsheet',
+    createdTime: new Date(Date.now() - days * 86400000).toISOString(),
+    appProperties: {hopBackupOf: db}, ...fields
+  });
   const trashed = [];
-  const oldFile = { getId: () => 'old-1', getDateCreated: () => new Date(Date.now() - 40 * 86400 * 1000), setTrashed: v => trashed.push(v) };
-  const freshFile = { getId: () => 'new-1', getDateCreated: () => new Date(Date.now() - 2 * 86400 * 1000), setTrashed: () => { throw new Error('should not trash fresh backup'); } };
-  let idx = 0;
-  const list = [oldFile, freshFile];
-  rt.ctx.DriveApp = { searchFiles: () => ({ hasNext: () => idx < list.length, next: () => list[idx++] }) };
-  rt.ctx.backupDatabase();
-  assert.deepEqual(trashed, [true]);
+  rt.ctx.Drive = {Files: {
+    copy(meta, source) {
+      assert.equal(source, db);
+      assert.equal(meta.appProperties.hopBackupOf, db);
+      assert.equal(meta.parents[0], 'root');
+      return {id: 'latest'};
+    },
+    list(options) {
+      assert.match(options.q, /hopBackupOf/);
+      if (options.pageToken === 'next') return {files: [file('old', 40), file('fresh', 2)]};
+      return {nextPageToken: 'next', files: [
+        file('latest', 60), file(db, 60), file('unrelated', 60, {appProperties: {}}),
+        file('other', 40, {appProperties: {hopBackupOf: 'other-db'}}),
+        file('foreign', 90, {ownedByMe: false}), file('doc', 55, {mimeType:'text/plain'})
+      ]};
+    },
+    update(change, id) {assert.equal(change.trashed, true); trashed.push(id);}
+  }};
+  assert.equal(rt.ctx.backupDatabase().pruned, 1);
+  assert.deepEqual(trashed, ['old']);
+  rt.props.BACKUP_RETENTION_DAYS = '0';
+  assert.equal(rt.ctx.backupDatabase().pruned, 0);
+  rt.props.BACKUP_RETENTION_DAYS = '0.01';
+  assert.throws(() => rt.ctx.backupDatabase(), /BACKUP_RETENTION_DAYS/);
+  rt.props.BACKUP_RETENTION_DAYS = '7';
+  rt.ctx.Drive.Files.copy = () => {throw new Error('quota');};
+  assert.throws(() => rt.ctx.backupDatabase(), /quota/);
+  assert.deepEqual(trashed, ['old']);
+  delete rt.props.DB_SPREADSHEET_ID;
+  assert.throws(() => rt.ctx.backupDatabase(), /DB_SPREADSHEET_ID/);
+});
+
+test('diagnostics report schema and admin problems without exposing database access', () => {
+  const {rt} = boot();
+  const db = rt.books[rt.props.DB_SPREADSHEET_ID];
+  const users = db.getSheetByName('Users');
+  const trigger = {getHandlerFunction: () => 'backupDatabase', getEventType: () => 'CLOCK', getUniqueId: () => '7'};
+  rt.ctx.ScriptApp.getProjectTriggers = () => [trigger];
+  assert.equal(rt.ctx.healthCheck().dailyBackupTrigger, true);
+  users.data[1][4] = false;
+  assert.equal(rt.ctx.healthCheck().ownerAdminActive, false);
+  users.data[0][0] = 'invalid';
+  assert.match(rt.ctx.healthCheck().issues.join(), /headers: Users/);
+  users.width = 1;
+  assert.match(rt.ctx.healthCheck().issues.join(), /narrow: Users/);
+  db.deleteSheet(users);
+  assert.match(rt.ctx.healthCheck().issues.join(), /Missing sheet tab: Users/);
+  rt.props.DB_SPREADSHEET_ID = 'missing';
+  assert.equal(rt.ctx.healthCheck().ok, false);
+  rt.session.active = '';
+  assert.throws(() => rt.ctx.healthCheck(), /FORBIDDEN/);
+  assert.throws(() => rt.ctx.backupDatabase(), /FORBIDDEN/);
+  assert.throws(() => rt.ctx.backupDatabase({triggerUid: '8'}), /FORBIDDEN/);
+  assert.doesNotThrow(() => rt.ctx.assertOwner_({triggerUid: '7'}));
+});
+
+test('well-formed local claims still require Google verification and a valid response', () => {
+  const {rt, call} = boot();
+  const token = 'hdr.' + Buffer.from(JSON.stringify(claims('owner@gmail.com'))).toString('base64url') + '.sig';
+  assert.match(call(token, 'bootstrap').error, /^UNAUTHENTICATED/);
+  assert.equal(rt.fetchLog.length, 1);
+  rt.ctx.UrlFetchApp.fetch = () => {throw new Error('private transport details');};
+  assert.match(call(token, 'bootstrap').error, /^UNAVAILABLE:/);
+  rt.ctx.UrlFetchApp.fetch = () => ({getResponseCode: () => 200, getContentText: () => '<html>'});
+  assert.match(call(token, 'bootstrap').error, /^UNAVAILABLE:/);
+  assert.match(JSON.parse(rt.ctx.doPost({postData:{contents:'null'}}).body).error, /^BAD_REQUEST:/);
+  rt.props.AUTH_MODE = 'WORKSPACE';
+  assert.match(JSON.parse(rt.ctx.apiCall('bootstrap', '[]')).error, /^BAD_REQUEST:/);
+});
+
+test('UI only forwards to deployment URLs and hides proxy response failures', () => {
+  let url, calls = 0;
+  const ui = {
+    console: {error() {}},
+    PropertiesService: {getScriptProperties: () => ({getProperty: () => url})},
+    ScriptApp: {getIdentityToken: () => 'a.owner.sig'},
+    UrlFetchApp: {fetch() {calls++; throw new Error('private transport details');}}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(API, '../ui-project/Main.gs'), 'utf8'), ui);
+  for (const suffix of ['other/exec', 'macros/s/id/dev', 'macros/s/id/exec?next=abc']) {
+    url = 'https://script.google.com/' + suffix;
+    assert.match(JSON.parse(ui.apiCall('bootstrap', '{}')).error, /^SETUP:/);
+  }
+  assert.equal(calls, 0);
+  url = 'https://script.google.com/macros/s/test-id/exec';
+  assert.doesNotMatch(JSON.parse(ui.apiCall('bootstrap', '{}')).error, /private transport/);
+  assert.equal(calls, 1);
+  ui.UrlFetchApp.fetch = () => ({getResponseCode: () => 200, getContentText: () => '<html>private</html>'});
+  assert.match(JSON.parse(ui.apiCall('bootstrap', '{}')).error, /^Request failed/);
 });

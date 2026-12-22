@@ -42,31 +42,51 @@ function setup() {
 function setAuthModeWorkspace() { assertOwner_(); PropertiesService.getScriptProperties().setProperty('AUTH_MODE', 'WORKSPACE'); }
 function setAuthModeProxy() { assertOwner_(); PropertiesService.getScriptProperties().setProperty('AUTH_MODE', 'PROXY'); }
 
-/** Copies the database spreadsheet into a dated backup file in the owner's Drive and prunes expired backups. Schedule with a daily trigger. */
-function backupDatabase() {
-  assertOwner_(true);
+function retentionDays_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('BACKUP_RETENTION_DAYS');
+  if (raw === null || raw === '') return 30;
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return null;
+  return Number(raw);
+}
+
+/** Create a private copy before considering any older, app-owned copies for trash. */
+function backupDatabase(event) {
+  assertOwner_(event);
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('DB_SPREADSHEET_ID');
-  if (!id) throw new Error('SETUP: DB_SPREADSHEET_ID is not configured. Run setup() first.');
-  var ss = SpreadsheetApp.openById(id);
-  var prefix = ss.getName() + ' backup ';
-  var backup = ss.copy(prefix + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm'));
-  var retentionDays = Number(props.getProperty('BACKUP_RETENTION_DAYS') || 30);
-  var pruned = 0;
-  if (isFinite(retentionDays) && retentionDays > 0 && typeof DriveApp !== 'undefined') {
-    var cutoff = Date.now() - retentionDays * 86400 * 1000;
-    var files = DriveApp.searchFiles("title contains '" + prefix.replace(/'/g, "\\'") + "' and trashed = false");
-    while (files.hasNext()) {
-      var f = files.next();
-      if (f.getId() === backup.getId()) continue;
-      if (f.getDateCreated().getTime() < cutoff) {
-        f.setTrashed(true);
-        pruned++;
-      }
-    }
+  if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('SETUP: Check DB_SPREADSHEET_ID and run setup() first.');
+  var days = retentionDays_();
+  if (days === null) throw new Error('SETUP: BACKUP_RETENTION_DAYS must be a non-negative integer.');
+  var source = SpreadsheetApp.openById(id);
+  var name = source.getName() + ' backup ' + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm');
+  var copy = Drive.Files.copy({name: name, parents: ['root'], appProperties: {hopBackupOf: id}}, id, {fields: 'id'});
+  if (!copy || !copy.id || copy.id === id) throw new Error('UNAVAILABLE: Backup creation failed.');
+  var count = 0;
+  if (days > 0) {
+    var cutoff = Date.now() - days * 86400000;
+    var token, expired = [];
+    // Collect IDs before changing the list. A file name alone is never proof of ownership.
+    do {
+      var page = Drive.Files.list({
+        q: "trashed = false and 'me' in owners and appProperties has { key='hopBackupOf' and value='" + id + "' }",
+        fields: 'nextPageToken,files(id,appProperties,createdTime,ownedByMe,mimeType,trashed)',
+        pageToken: token, pageSize: 100
+      });
+      (page.files || []).forEach(function (f) {
+        if (f.id && f.id !== id && f.id !== copy.id && f.ownedByMe && !f.trashed &&
+            f.mimeType === 'application/vnd.google-apps.spreadsheet' &&
+            f.appProperties && f.appProperties.hopBackupOf === id &&
+            Date.parse(f.createdTime) < cutoff) expired.push(f.id);
+      });
+      token = page.nextPageToken;
+    } while (token);
+    expired.forEach(function (fileId) {
+      Drive.Files.update({trashed: true}, fileId, null, {fields: 'id'});
+      count++;
+    });
   }
-  console.log('Backup created: ' + backup.getName() + ' (pruned ' + pruned + ' expired backup(s))');
-  return backup;
+  console.log('Backup created, expired copies moved to trash: ' + count);
+  return {ok: true, pruned: count};
 }
 
 /** Installs a daily 02:00 backup trigger. */
@@ -76,62 +96,66 @@ function installDailyBackup() {
   ScriptApp.newTrigger('backupDatabase').timeBased().everyDays(1).atHour(2).create();
 }
 
+/** Read-only checks shared by the API project and the private preview. */
+function checkDatabase_(ownerEmail) {
+  var id = PropertiesService.getScriptProperties().getProperty('DB_SPREADSHEET_ID');
+  var names = Object.keys(SHEETS_), issues = [], found = 0, admin = false;
+  if (!id) issues.push('DB_SPREADSHEET_ID is missing.');
+  else {
+    try {
+      var ss = SpreadsheetApp.openById(id);
+      names.forEach(function (name) {
+        var sheet = ss.getSheetByName(name);
+        if (!sheet) { issues.push('Missing sheet tab: ' + name); return; }
+        found++;
+        if (sheet.getMaxColumns() < SHEETS_[name].length) {
+          issues.push('Sheet tab too narrow: ' + name);
+          return;
+        }
+        var headers = sheet.getRange(1, 1, 1, SHEETS_[name].length).getValues()[0];
+        if (SHEETS_[name].some(function (key, i) { return headers[i] !== key; })) {
+          issues.push('Unexpected column headers: ' + name);
+          return;
+        }
+        if (name === 'Users') {
+          admin = createSheetsStore_().getUsers().some(function (u) {
+            return String(u.email).toLowerCase() === ownerEmail && u.role === 'ADMIN' && !!u.active;
+          });
+          if (!admin) issues.push('Owner account is not an active ADMIN.');
+        }
+      });
+    } catch (_) {
+      issues.push('Cannot read the configured spreadsheet. Check access and availability.');
+    }
+  }
+  return {ok: !issues.length, dbConfigured: !!id, tabsFound: found, tabsExpected: names.length,
+    ownerAdminActive: admin, issues: issues};
+}
+
 /** Owner-only diagnostic check for the Google Edition deployment. */
 function healthCheck() {
   assertOwner_();
-  var props = PropertiesService.getScriptProperties();
-  var cfg = config_();
-  var issues = [];
-  var dbId = props.getProperty('DB_SPREADSHEET_ID');
-  var ownerEmail = Session.getEffectiveUser().getEmail().toLowerCase();
-  var sheetNames = [];
-  var adminOk = false;
-
-  if (!dbId) {
-    issues.push('DB_SPREADSHEET_ID is missing. Run setup().');
-  } else {
-    var ss = SpreadsheetApp.openById(dbId);
-    sheetNames = Object.keys(SHEETS_).filter(function (name) { return !!ss.getSheetByName(name); });
-    Object.keys(SHEETS_).forEach(function (name) {
-      var sh = ss.getSheetByName(name);
-      if (!sh) issues.push('Missing sheet tab: ' + name);
-      else if (sh.getMaxColumns() < SHEETS_[name].length) issues.push('Sheet tab too narrow: ' + name);
-    });
-    var store = createSheetsStore_();
-    adminOk = store.getUsers().some(function (u) {
-      return String(u.email).toLowerCase() === ownerEmail && u.role === 'ADMIN' && !!u.active;
-    });
-    if (!adminOk) issues.push('Owner account is not an active ADMIN: ' + ownerEmail);
-  }
-
-  if (cfg.AUTH_MODE === 'PROXY' && !cfg.ALLOWED_AUDIENCES.length) {
-    issues.push('ALLOWED_AUDIENCES is empty (required in PROXY mode).');
-  }
-
-  var hasBackupTrigger = false;
-  if (typeof ScriptApp !== 'undefined' && typeof ScriptApp.getProjectTriggers === 'function') {
-    hasBackupTrigger = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'backupDatabase'; });
-  }
-
-  var result = {
-    ok: issues.length === 0,
-    authMode: cfg.AUTH_MODE,
-    dbConfigured: !!dbId,
-    tabsFound: sheetNames.length,
-    tabsExpected: Object.keys(SHEETS_).length,
-    audiencesConfigured: cfg.ALLOWED_AUDIENCES.length,
-    ownerAdminActive: adminOk,
-    dailyBackupTrigger: hasBackupTrigger,
-    retentionDays: Number(props.getProperty('BACKUP_RETENTION_DAYS') || 30),
-    issues: issues
-  };
+  var cfg = config_(), result = checkDatabase_(Session.getEffectiveUser().getEmail().toLowerCase());
+  result.authMode = cfg.AUTH_MODE;
+  result.audiencesConfigured = cfg.ALLOWED_AUDIENCES.length;
+  if (cfg.AUTH_MODE === 'PROXY' && !result.audiencesConfigured) result.issues.push('ALLOWED_AUDIENCES is empty (required in PROXY mode).');
+  if (['PROXY', 'WORKSPACE'].indexOf(cfg.AUTH_MODE) < 0) result.issues.push('Invalid AUTH_MODE.');
+  result.retentionDays = retentionDays_();
+  if (result.retentionDays === null) result.issues.push('Invalid BACKUP_RETENTION_DAYS.');
+  result.dailyBackupTrigger = ScriptApp.getProjectTriggers().some(function (t) {
+    return t.getHandlerFunction() === 'backupDatabase' && t.getEventType() === ScriptApp.EventType.CLOCK;
+  });
+  result.ok = !result.issues.length;
   console.log('Health check: ' + JSON.stringify(result));
   return result;
 }
 
-/** Owner-only guard. Triggers run with no active user, so allowTrigger lets scheduled jobs pass. */
-function assertOwner_(allowTrigger) {
+/** Only an installed backup trigger can run without an active user. */
+function assertOwner_(event) {
   var active = Session.getActiveUser().getEmail(), effective = Session.getEffectiveUser().getEmail();
-  if (allowTrigger && !active) return;
+  if (!active && effective && event && event.triggerUid && ScriptApp.getProjectTriggers().some(function (t) {
+    return t.getHandlerFunction() === 'backupDatabase' && t.getEventType() === ScriptApp.EventType.CLOCK &&
+      String(t.getUniqueId()) === String(event.triggerUid);
+  })) return;
   if (!active || active.toLowerCase() !== effective.toLowerCase()) throw new Error('FORBIDDEN: Only the script owner can run setup functions.');
 }

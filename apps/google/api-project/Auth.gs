@@ -18,11 +18,22 @@ function verifyIdToken_(token) {
   var pre = decodeJwtPayload_(token);
   if (pre) validateClaims_(pre, cfg.ALLOWED_AUDIENCES, now);
 
-  var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
+  var res, c;
+  try {
+    res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
+  } catch (_) {
+    throw new Error('UNAVAILABLE: Google identity verification is temporarily unavailable.');
+  }
   var code = res.getResponseCode();
   if (code === 429 || code >= 500) throw new Error('UNAVAILABLE: Google identity verification is temporarily unavailable (HTTP ' + code + '). Try again shortly.');
   if (code !== 200) throw new Error('UNAUTHENTICATED: Identity token rejected by Google');
-  var c = JSON.parse(res.getContentText());
+  try {
+    c = JSON.parse(res.getContentText());
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error();
+  } catch (_) {
+    throw new Error('UNAVAILABLE: Invalid response from Google identity verification.');
+  }
+  now = Math.floor(Date.now() / 1000);
   validateClaims_(c, cfg.ALLOWED_AUDIENCES, now);
 
   var identity = { email: String(c.email).toLowerCase(), sub: c.sub };
@@ -34,8 +45,8 @@ function verifyIdToken_(token) {
 function validateClaims_(c, allowedAudiences, now) {
   if (['accounts.google.com', 'https://accounts.google.com'].indexOf(c.iss) < 0) throw new Error('UNAUTHENTICATED: Invalid token issuer');
   if (allowedAudiences.indexOf(c.aud) < 0) throw new Error('UNAUTHENTICATED: Token was not issued for this application');
-  if (!(Number(c.exp) > now)) throw new Error('UNAUTHENTICATED: Identity token expired. Reload the page.');
-  if (String(c.email_verified) !== 'true' || !c.email) throw new Error('UNAUTHENTICATED: Google account email is not verified');
+  if (!Number.isFinite(Number(c.exp)) || !(Number(c.exp) > now)) throw new Error('UNAUTHENTICATED: Identity token expired. Reload the page.');
+  if (String(c.email_verified) !== 'true' || typeof c.email !== 'string' || !c.email.trim()) throw new Error('UNAUTHENTICATED: Google account email is not verified');
 }
 
 function decodeJwtPayload_(token) {
