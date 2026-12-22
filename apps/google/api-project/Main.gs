@@ -19,7 +19,12 @@ function doGet(e) {
 function doPost(e) {
   try {
     if (config_().AUTH_MODE !== 'PROXY') throw new Error('FORBIDDEN: API proxy disabled');
-    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var body;
+    try {
+      body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    } catch (_) {
+      throw new Error('BAD_REQUEST: Invalid JSON request body');
+    }
     var identity = verifyIdToken_(body.idToken);
     return json_(handle_(identity.email, body.action, body.payload));
   } catch (err) {
@@ -33,7 +38,13 @@ function apiCall(action, payloadJson) {
     if (config_().AUTH_MODE !== 'WORKSPACE') throw new Error('FORBIDDEN: Direct calls are disabled in PROXY mode');
     var email = Session.getActiveUser().getEmail();
     if (!email) throw new Error('FORBIDDEN: Could not determine your Google account. Use an account in the company Workspace domain.');
-    return JSON.stringify(handle_(email, action, JSON.parse(payloadJson || '{}')));
+    var payload;
+    try {
+      payload = JSON.parse(payloadJson || '{}');
+    } catch (_) {
+      throw new Error('BAD_REQUEST: Invalid JSON payload');
+    }
+    return JSON.stringify(handle_(email, action, payload));
   } catch (err) {
     return JSON.stringify({ ok: false, error: publicError_(err) });
   }
@@ -67,7 +78,7 @@ function json_(obj) {
 
 function publicError_(err) {
   var msg = String(err && err.message || err);
-  if (/^(FORBIDDEN|VALIDATION|CONFLICT|NOT_FOUND|BAD_REQUEST|BUSY|SETUP|UNAUTHENTICATED):/.test(msg)) return msg;
+  if (/^(FORBIDDEN|VALIDATION|CONFLICT|NOT_FOUND|BAD_REQUEST|BUSY|SETUP|UNAUTHENTICATED|UNAVAILABLE):/.test(msg)) return msg;
   console.error(err && err.stack || msg);
   return 'INTERNAL: Unexpected server error. The administrator can check Executions in the Apps Script dashboard.';
 }

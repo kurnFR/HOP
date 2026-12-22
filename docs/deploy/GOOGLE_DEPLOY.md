@@ -23,7 +23,7 @@ python tools/build.py          # copies shared code + UI into both Apps Script f
    *Faster alternative:* install [clasp](https://github.com/google/clasp), `clasp create --type standalone --rootDir apps/google/api-project`, then `clasp push`.
 4. Select `setup` in the Run menu → **Run** → authorize. The log prints the URL of the new private spreadsheet. You are registered as **ADMIN**.
 5. **Deploy → New deployment → Web app**: Execute as **Me**, Who has access **Anyone** → Deploy. Copy the `/exec` URL.
-6. Optional: run `installDailyBackup` (daily 02:00 spreadsheet copy).
+6. Optional: run `installDailyBackup` (daily 02:00 spreadsheet copy; set Script Property `BACKUP_RETENTION_DAYS`, default `30`, to prune older copies automatically) and `healthCheck` to verify tabs, owner ADMIN record, and `ALLOWED_AUDIENCES`.
 
 ## 2. UI project
 1. New project `SBS UI`; add all files from `apps/google/ui-project/` (`appsscript.json`, `Main.gs`, `Index.html`, `Styles.html`, `Js*.html`).

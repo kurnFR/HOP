@@ -94,7 +94,12 @@ _attempts: dict[str, deque] = defaultdict(deque)
 
 def rate_limit(request: Request, limit=10, window=60):
     ip = request.client.host if request.client else 'unknown'
-    q, now = _attempts[ip], time.time()
+    now = time.time()
+    if len(_attempts) > 1000:
+        stale = [k for k, dq in _attempts.items() if not dq or dq[-1] < now - window]
+        for k in stale:
+            _attempts.pop(k, None)
+    q = _attempts[ip]
     while q and q[0] < now - window:
         q.popleft()
     if len(q) >= limit:
@@ -277,7 +282,7 @@ def export_csv(year: int | None = None, user=Depends(current_user)):
     w = csv.writer(buf)
     w.writerow([f.upper().replace('_', ' ') for f in fields])
     for r in rows:
-        w.writerow([("'" + str(v)) if isinstance(v, str) and v[:1] in '=+-@' else ('' if v is None else v) for v in (r.get(f) for f in fields)])
+        w.writerow([("'" + str(v)) if isinstance(v, str) and v[:1] in '=+-@\t\r' else ('' if v is None else v) for v in (r.get(f) for f in fields)])
     return PlainTextResponse('\ufeff' + buf.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="transactions.csv"'})
 
 

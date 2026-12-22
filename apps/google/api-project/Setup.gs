@@ -42,12 +42,31 @@ function setup() {
 function setAuthModeWorkspace() { assertOwner_(); PropertiesService.getScriptProperties().setProperty('AUTH_MODE', 'WORKSPACE'); }
 function setAuthModeProxy() { assertOwner_(); PropertiesService.getScriptProperties().setProperty('AUTH_MODE', 'PROXY'); }
 
-/** Copies the database spreadsheet into a dated backup file in the owner's Drive. Schedule with a daily trigger. */
+/** Copies the database spreadsheet into a dated backup file in the owner's Drive and prunes expired backups. Schedule with a daily trigger. */
 function backupDatabase() {
   assertOwner_(true);
-  var id = PropertiesService.getScriptProperties().getProperty('DB_SPREADSHEET_ID');
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('DB_SPREADSHEET_ID');
+  if (!id) throw new Error('SETUP: DB_SPREADSHEET_ID is not configured. Run setup() first.');
   var ss = SpreadsheetApp.openById(id);
-  ss.copy(ss.getName() + ' backup ' + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm'));
+  var prefix = ss.getName() + ' backup ';
+  var backup = ss.copy(prefix + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm'));
+  var retentionDays = Number(props.getProperty('BACKUP_RETENTION_DAYS') || 30);
+  var pruned = 0;
+  if (isFinite(retentionDays) && retentionDays > 0 && typeof DriveApp !== 'undefined') {
+    var cutoff = Date.now() - retentionDays * 86400 * 1000;
+    var files = DriveApp.searchFiles("title contains '" + prefix.replace(/'/g, "\\'") + "' and trashed = false");
+    while (files.hasNext()) {
+      var f = files.next();
+      if (f.getId() === backup.getId()) continue;
+      if (f.getDateCreated().getTime() < cutoff) {
+        f.setTrashed(true);
+        pruned++;
+      }
+    }
+  }
+  console.log('Backup created: ' + backup.getName() + ' (pruned ' + pruned + ' expired backup(s))');
+  return backup;
 }
 
 /** Installs a daily 02:00 backup trigger. */
@@ -55,6 +74,59 @@ function installDailyBackup() {
   assertOwner_();
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'backupDatabase') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('backupDatabase').timeBased().everyDays(1).atHour(2).create();
+}
+
+/** Owner-only diagnostic check for the Google Edition deployment. */
+function healthCheck() {
+  assertOwner_();
+  var props = PropertiesService.getScriptProperties();
+  var cfg = config_();
+  var issues = [];
+  var dbId = props.getProperty('DB_SPREADSHEET_ID');
+  var ownerEmail = Session.getEffectiveUser().getEmail().toLowerCase();
+  var sheetNames = [];
+  var adminOk = false;
+
+  if (!dbId) {
+    issues.push('DB_SPREADSHEET_ID is missing. Run setup().');
+  } else {
+    var ss = SpreadsheetApp.openById(dbId);
+    sheetNames = Object.keys(SHEETS_).filter(function (name) { return !!ss.getSheetByName(name); });
+    Object.keys(SHEETS_).forEach(function (name) {
+      var sh = ss.getSheetByName(name);
+      if (!sh) issues.push('Missing sheet tab: ' + name);
+      else if (sh.getMaxColumns() < SHEETS_[name].length) issues.push('Sheet tab too narrow: ' + name);
+    });
+    var store = createSheetsStore_();
+    adminOk = store.getUsers().some(function (u) {
+      return String(u.email).toLowerCase() === ownerEmail && u.role === 'ADMIN' && !!u.active;
+    });
+    if (!adminOk) issues.push('Owner account is not an active ADMIN: ' + ownerEmail);
+  }
+
+  if (cfg.AUTH_MODE === 'PROXY' && !cfg.ALLOWED_AUDIENCES.length) {
+    issues.push('ALLOWED_AUDIENCES is empty (required in PROXY mode).');
+  }
+
+  var hasBackupTrigger = false;
+  if (typeof ScriptApp !== 'undefined' && typeof ScriptApp.getProjectTriggers === 'function') {
+    hasBackupTrigger = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'backupDatabase'; });
+  }
+
+  var result = {
+    ok: issues.length === 0,
+    authMode: cfg.AUTH_MODE,
+    dbConfigured: !!dbId,
+    tabsFound: sheetNames.length,
+    tabsExpected: Object.keys(SHEETS_).length,
+    audiencesConfigured: cfg.ALLOWED_AUDIENCES.length,
+    ownerAdminActive: adminOk,
+    dailyBackupTrigger: hasBackupTrigger,
+    retentionDays: Number(props.getProperty('BACKUP_RETENTION_DAYS') || 30),
+    issues: issues
+  };
+  console.log('Health check: ' + JSON.stringify(result));
+  return result;
 }
 
 /** Owner-only guard. Triggers run with no active user, so allowTrigger lets scheduled jobs pass. */

@@ -86,6 +86,8 @@ function makeRuntime(opts) {
       DigestAlgorithm: { SHA_256: 'sha256' },
       computeDigest: (alg, s) => Array.from(crypto.createHash('sha256').update(s).digest()),
       base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'),
+      base64DecodeWebSafe: s => Array.from(Buffer.from(s, 'base64url')),
+      newBlob: bytes => ({ getDataAsString: () => Buffer.from(bytes).toString('utf8') }),
       getUuid: () => crypto.randomUUID(),
       formatDate: () => '2026-12-11 02:00'
     },
@@ -241,7 +243,7 @@ test('Google UI proxy forwards the signed-in identity to the actual API handler'
   const { rt } = boot();
   let identity = 'a.owner.sig';
   const ui = {
-    PropertiesService: {getScriptProperties: () => ({getProperty: () => 'https://example.invalid/exec'})},
+    PropertiesService: {getScriptProperties: () => ({getProperty: () => 'https://script.google.com/macros/s/test-api/exec'})},
     ScriptApp: {getIdentityToken: () => identity},
     UrlFetchApp: {fetch(url, req) {
       const body = rt.ctx.doPost({postData: {contents: req.payload}}).body;
@@ -300,4 +302,66 @@ test('single-file private Google preview seeds once, renders and stays owner-onl
   assert.throws(() => ctx.doGet(), /Owner only/);
   assert.match(data().error, /Owner only/);
   assert.equal(data().data, undefined);
+});
+
+test('pre-flight JWT validation rejects expired/wrong-aud/unverified tokens without calling tokeninfo', () => {
+  const { rt, call } = boot();
+  const makeJwt = payload => 'hdr.' + Buffer.from(JSON.stringify(payload)).toString('base64url') + '.sig';
+  const expired = makeJwt(claims('owner@gmail.com', { exp: String(now - 60) }));
+  const wrongAud = makeJwt(claims('owner@gmail.com', { aud: 'wrong-client' }));
+  const wrongIss = makeJwt(claims('owner@gmail.com', { iss: 'https://evil.example' }));
+  const unverified = makeJwt(claims('owner@gmail.com', { email_verified: 'false' }));
+  const before = rt.fetchLog.length;
+  assert.match(call(expired, 'bootstrap').error, /UNAUTHENTICATED:.*expired/);
+  assert.match(call(wrongAud, 'bootstrap').error, /UNAUTHENTICATED:.*not issued/);
+  assert.match(call(wrongIss, 'bootstrap').error, /UNAUTHENTICATED:.*issuer/);
+  assert.match(call(unverified, 'bootstrap').error, /UNAUTHENTICATED:.*not verified/);
+  assert.equal(rt.fetchLog.length, before);
+});
+
+test('tokeninfo 429/5xx returns UNAVAILABLE and malformed JSON returns BAD_REQUEST', () => {
+  const { rt, call } = boot();
+  const origFetch = rt.ctx.UrlFetchApp.fetch;
+  rt.ctx.UrlFetchApp.fetch = () => ({ getResponseCode: () => 503, getContentText: () => 'unavailable' });
+  assert.match(call('a.owner.sig', 'bootstrap').error, /^UNAVAILABLE:/);
+  rt.ctx.UrlFetchApp.fetch = () => ({ getResponseCode: () => 429, getContentText: () => 'rate limited' });
+  assert.match(call('a.owner.sig', 'bootstrap').error, /^UNAVAILABLE:/);
+  rt.ctx.UrlFetchApp.fetch = origFetch;
+  const bad = JSON.parse(rt.ctx.doPost({ postData: { contents: '{not-json' } }).body);
+  assert.match(bad.error, /^BAD_REQUEST:/);
+});
+
+test('UI proxy rejects non-Apps-Script API_URL and invalid JSON payloads', () => {
+  const ui = {
+    console: { log() {}, error() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => 'https://evil.example/exec' }) },
+    ScriptApp: { getIdentityToken: () => 'a.owner.sig' },
+    UrlFetchApp: { fetch() { throw new Error('must not call'); } }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(API, '../ui-project/Main.gs'), 'utf8'), ui);
+  assert.match(JSON.parse(ui.apiCall('bootstrap', '{}')).error, /^SETUP:/);
+  ui.PropertiesService = { getScriptProperties: () => ({ getProperty: () => 'https://script.google.com/macros/s/test-api/exec' }) };
+  assert.match(JSON.parse(ui.apiCall('bootstrap', '{bad')).error, /^BAD_REQUEST:/);
+});
+
+test('healthCheck reports deployment status and backupDatabase prunes expired backups', () => {
+  const { rt } = boot();
+  rt.props.ALLOWED_AUDIENCES = '';
+  const warn = rt.ctx.healthCheck();
+  assert.equal(warn.ok, false);
+  assert.ok(warn.issues.some(i => /ALLOWED_AUDIENCES/.test(i)));
+  rt.props.ALLOWED_AUDIENCES = AUD;
+  const ok = rt.ctx.healthCheck();
+  assert.equal(ok.ok, true);
+  assert.equal(ok.ownerAdminActive, true);
+  assert.equal(ok.tabsFound, ok.tabsExpected);
+
+  const trashed = [];
+  const oldFile = { getId: () => 'old-1', getDateCreated: () => new Date(Date.now() - 40 * 86400 * 1000), setTrashed: v => trashed.push(v) };
+  const freshFile = { getId: () => 'new-1', getDateCreated: () => new Date(Date.now() - 2 * 86400 * 1000), setTrashed: () => { throw new Error('should not trash fresh backup'); } };
+  let idx = 0;
+  const list = [oldFile, freshFile];
+  rt.ctx.DriveApp = { searchFiles: () => ({ hasNext: () => idx < list.length, next: () => list[idx++] }) };
+  rt.ctx.backupDatabase();
+  assert.deepEqual(trashed, [true]);
 });
