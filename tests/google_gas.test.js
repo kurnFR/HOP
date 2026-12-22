@@ -292,6 +292,13 @@ test('single-file private Google preview seeds once, renders and stays owner-onl
   assert.match(ctx.doGet().html, /SBS_FORCE_MODE = 'google'/);
   assert.match(ctx.doGet().html, /<base target="_self">/);
   const table = ctx.SBSCalc.parseCSV(fs.readFileSync(path.join(FX, 'trial_transactions.csv'), 'utf8'));
+  assert.match(ctx.doGet().html, /CSV with examples/);
+  const examples = ctx.SBSCalc.parseCSV(fs.readFileSync(path.join(API, '../team/transactions-examples.csv'), 'utf8'));
+  const upload = (table, commit) => JSON.parse(ctx.apiCall('importTable', JSON.stringify({
+    table, mode: 'skip', year: 2026, commit
+  })));
+  assert.match(upload([['ABC'],['123']], true).error, /^VALIDATION:/);
+  assert.equal(upload(examples, false).data.summary.insert, 3);
   const importTrial = commit => JSON.parse(ctx.apiCall('importTable', JSON.stringify({
     table, mode: 'skip', year: 2026, commit
   }))).data;
@@ -460,4 +467,104 @@ test('UI only forwards to deployment URLs and hides proxy response failures', ()
   assert.equal(calls, 1);
   ui.UrlFetchApp.fetch = () => ({getResponseCode: () => 200, getContentText: () => '<html>private</html>'});
   assert.match(JSON.parse(ui.apiCall('bootstrap', '{}')).error, /^Request failed/);
+});
+
+
+test('Team package keeps staff access scoped, imports insert-only and backups private', t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hop-team-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  require('node:child_process').execFileSync('python3', [path.join(__dirname, '../tools/google_team.py'), '--out', dir]);
+  const owner='owner@example.invalid', api=makeRuntime({owner,tokens:{},empty:true}), ui=makeRuntime({owner,tokens:{},empty:true}), a=api.ctx, u=ui.ctx;
+  let triggers=[],files={},deletes=[],clockOpts=[],last,fail=false,logs=[],lock=false;
+  const mime='application/vnd.google-apps.spreadsheet';
+  function f(id,extra={}){return {id,ownedByMe:true,trashed:false,mimeType:mime,permissions:[{role:'owner'}],...extra};}
+  a.console.log=(...s)=>logs.push(s.join(' '));
+  a.LockService.getScriptLock=()=>({tryLock(){assert.equal(lock,false);lock=true;return true},releaseLock(){lock=false}});
+  a.Drive={Files:{
+   create(data,media,params){assert.ok(params.ignoreDefaultVisibility);let b=a.SpreadsheetApp.create(data.name);b.sheets[0].getName=function(){return this.name};return files[b.id]=f(b.id)},
+   copy(data,id,opts){assert.ok(opts.ignoreDefaultVisibility);assert.equal(data.appProperties.hopBackupOf,id); if(fail)throw Error('Drive error');
+   let copy='copy'+Object.keys(files).length;return files[copy]=f(copy,{appProperties:data.appProperties,createdTime:new Date().toISOString(),snapshot:JSON.stringify(api.books[id].sheets.map(s=>s.data))});},
+   get(id){return files[id]},list(opts){return {files:Object.values(files)}},update(data,id){assert.equal(data.trashed,true);files[id].trashed=true;deletes.push(id)}
+  }};
+  a.ScriptApp.getProjectTriggers=()=>triggers.slice();
+  a.ScriptApp.newTrigger=name=>({timeBased(){return this},everyDays(v){clockOpts.push(v);return this},atHour(v){clockOpts.push(v);return this},inTimezone(v){clockOpts.push(v);return this},create(){const t={getUniqueId:()=> 'clock1',getHandlerFunction:()=>name,getEventType:()=> 'CLOCK'};triggers.push(t);return t}});
+  a.ScriptApp.deleteTrigger=t=>triggers.splice(triggers.indexOf(t),1);
+  u.HtmlService.createHtmlOutput=html=>({html,setTitle(){return this},addMetaTag(){return this}});
+  for(let [c,file] of [[a,'01-Owner'],[u,'02-Dashboard']]){
+   Object.assign(c.Utilities,{Charset:{UTF_8:'utf8'},computeHmacSha256Signature:(s,k)=>crypto.createHmac('sha256',k).update(s).digest()});
+   vm.runInContext(fs.readFileSync(dir+'/'+file+'/Code.gs','utf8'),c);
+  }
+  assert.equal(JSON.parse(a.doGet().body).service,'HOP Team');
+  assert.equal(a.startHop().ok,true);
+  assert.deepEqual(clockOpts,[1,2,'Asia/Jakarta']);assert.equal(triggers.length,1);
+  assert.equal(api.props.BACKUP_RETENTION_DAYS,'30');assert.equal(a.startHop().ok,true);assert.equal(Object.keys(files).length,2);
+  const db=api.books[api.props.DB_SPREADSHEET_ID];assert.deepEqual(db.sheets.map(s=>s.data.length),[1,1,2,1]);
+  assert.ok(!logs.join(' ').includes(api.props.HOP_KEY));
+  const post=contents=>JSON.parse(a.doPost({postData:{contents}}).body);
+  u.UrlFetchApp.fetch=(url,opts)=>{last=opts.payload;const r=post(last);return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(r)}};
+  function call(user,action='bootstrap',data={}){ui.session.active=ui.session.effective=user;return JSON.parse(u.apiCall(action,JSON.stringify(data)))}
+  function ok(r){assert.equal(r.ok,true,r.error);return r.data}
+  function no(r){assert.equal(r.ok,false);assert.equal(r.data,undefined)}
+  no(call(owner));ui.props.API_URL='https://script.google.com/macros/s/test/exec';ui.props.HOP_KEY=api.props.HOP_KEY;
+  assert.equal(ok(call(owner)).rows.length,0);
+  assert.ok(!u.doGet().html.includes(api.props.HOP_KEY));
+  no(post(last));no(post('{}'));no(post('bad'));no(call(''));no(call('other@example.invalid','bootstrap',{email:owner}));no(post(last.replace('other@','owner@')));
+  ui.session.active='other@example.invalid';ui.session.effective=owner;no(JSON.parse(u.apiCall('bootstrap','{}')));
+  const sales='sales@example.invalid',ops='ops@example.invalid',mgr='mgr@example.invalid';
+  const add=(email,role,sales_pic='',active=true)=>call(owner,'saveUser',{user:{email,name:role,role,sales_pic,active}});
+  no(add(owner,'SALES','A'));no(add(ops,'ADMIN'));no(add(sales,'SALES'));
+  ok(add(sales,'SALES','A'));ok(add(ops,'OPERATIONS'));ok(add(mgr,'MANAGEMENT'));
+  const tx={transaction_number:'TEST-A',year:2026,month:1,sales_pic:'A',number_of_shipment:1,project_status:'DONE',fee:2000,freight_rate:40,deadweight_df:50};
+  const save=(who,t)=>call(who,'saveTransaction',{transaction:t});
+  let first=ok(save(owner,tx));let second=ok(save(owner,{...tx,transaction_number:'TEST-B',sales_pic:'B'}));
+  assert.equal(ok(call(mgr)).rows.length,2);no(save(mgr,tx));no(call(mgr,'listAudit'));
+  assert.equal(ok(call(sales)).rows.length,1);assert.equal(ok(call(sales)).rows[0].fee,2000);
+  no(save(sales,second));no(call(ops,'listUsers'));no(call(sales,'saveUser',{user:{email:sales,role:'ADMIN'}}));
+  assert.equal(ok(call(ops)).rows[0].fee,null);assert.equal(ok(call(ops)).rows[0].payment_fee_status,null);
+  no(call(ops,'importTable'));let revised=ok(save(ops,{...first,route:'ABC',fee:0}));assert.equal(revised.fee,null);
+  assert.equal(ok(call(owner)).rows[0].fee,2000);no(save(owner,first));
+  let csv=a.SBSCalc.parseCSV(fs.readFileSync(dir+'/transactions-template.csv','utf8'))[0];let line=csv.map(col=>({'NUMBER OF TRANSACTION':'T3','YEAR':'2026','PERIODE':'2','PIC SALES':'A','NUMBER OF SHIPMENT':'1','STATUS PROJECT':'DONE','FEE':'100'}[col]||''));
+  const imp=commit=>ok(call(owner,'importTable',{table:[csv,line],mode:'skip',year:2026,commit}));
+  assert.equal(imp(false).summary.insert,1);assert.equal(imp(true).committed.insert,1);assert.equal(imp(false).summary.skip,1);
+  function sample(number,pic='A',status='ON GOING',fee='',year='2026'){
+   const fields={'NUMBER OF TRANSACTION':number,'NUMBER OF SHIPMENT':'1',YEAR:year,PERIODE:1,'PIC SALES':pic,'STATUS PROJECT':status,FEE:fee};
+   return csv.map(k=>fields[k]??'');
+  }
+  const apply=(who,rows,mode='skip',commit=false)=>call(who,'importTable',{table:[csv,...rows],mode,year:2026,commit});
+  for(const user of [sales,ops,mgr]){
+   no(apply(user,[sample('T3')],'update',true));
+   no(apply(user,[sample('T3')],'anything',true));
+  }
+  no(apply(mgr,[sample('T4')],'skip',true));
+  for(const [who,row] of [[sales,sample('T4','B')],[ops,sample('T4','A','DONE',100)],[ops,sample('T4','A','DONE')],[ops,sample('T4','A','PENDING',3000)]]){
+   const plan=ok(apply(who,[row]));
+   assert.equal(plan.summary.reject,1);
+   assert.equal(ok(apply(who,[row],'skip',true)).committed.insert,0);
+   if(who===ops)assert.equal(plan.preview[0].fee,null);
+  }
+  const dup=ok(apply(sales,[sample('TEST-B')]));
+  assert.equal(dup.summary.skip,1);assert.equal(dup.preview[0].fee,null);
+  assert.equal(ok(apply(sales,[sample('TEST-A','A','ON GOING','','2025')])).summary.insert,1);
+  assert.equal(ok(apply(owner,[sample('T3','A','DONE','2500')],'update',true)).committed.update,1);
+  assert.equal(ok(call(owner)).rows.find(r=>r.transaction_number==='T3').fee,2500);
+  const incoming=[sample('T4'),sample('T4'),sample('T3'),sample('T5','B')];
+  let check=ok(apply(sales,incoming));assert.deepEqual([check.summary.insert,check.summary.skip,check.summary.reject],[1,1,2]);
+  assert.equal(ok(call(owner)).rows.length,3);
+
+  ok(add(sales,'SALES','A',false));no(apply(sales,[sample('T5')],'skip',true));no(call(sales));no(save(sales,tx));ok(add(mgr,'SALES','B'));assert.equal(ok(call(mgr)).rows.length,1);
+  const old={createdTime:'2020-01-01T00:00:00Z',appProperties:{hopBackupOf:db.id}};
+  files.expired=f('expired',old);files.manual=f('manual',{...old,appProperties:{}});files.other=f('other',{...old,appProperties:{hopBackupOf:'other'}});
+  files[api.props.LAST_BACKUP_ID].createdTime=old.createdTime;
+  api.session.active='';assert.throws(()=>a.backupDatabase({triggerUid:'wrong'}));
+  assert.throws(()=>a.healthCheck());
+  fail=true;assert.throws(()=>a.backupDatabase({triggerUid:'clock1'}));assert.equal(deletes.length,0);fail=false;
+  const lastId=api.props.LAST_BACKUP_ID;
+  assert.equal(a.backupDatabase({triggerUid:'clock1'}).pruned,1);assert.deepEqual(deletes,['expired']);assert.ok(!files[lastId].trashed);
+  assert.ok(files[api.props.LAST_BACKUP_ID].snapshot.includes('TEST-B'));
+  api.session.active=owner;api.props.BACKUP_RETENTION_DAYS='0';assert.equal(a.backupDatabase().pruned,0);
+  api.props.BACKUP_RETENTION_DAYS='x';assert.throws(()=>a.backupDatabase());api.props.BACKUP_RETENTION_DAYS='30';
+  triggers=[];assert.equal(a.healthCheck().ok,false);assert.equal(a.startHop().ok,true);assert.equal(triggers.length,1);
+  assert.equal(ok(call(owner)).rows.length,3);
+  api.props.PAUSED='yes';no(call(owner));delete api.props.PAUSED;
+  files[db.id].permissions.push({role:'reader'});assert.throws(()=>a.backupDatabase());no(call(owner));
 });
