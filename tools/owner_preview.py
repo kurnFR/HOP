@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+from google_entry import entry_ui, entry_core, batch_store
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +14,8 @@ def read(name):
 
 
 def generate():
-    html = re.sub(r"<\?!= include\('([A-Za-z]+)'\); \?>", lambda m: read(m[1] + '.html'), read('Index.html'))
+    blocks = {'JsApp': entry_ui(read('JsApp.html')), 'JsCore': entry_core(read('JsCore.html'))}
+    html = re.sub(r"<\?!= include\('([A-Za-z]+)'\); \?>", lambda m: blocks[m[1]] if m[1] in blocks else read(m[1] + '.html'), read('Index.html'))
     if '<?' in html:
         raise ValueError('Unresolved template expression')
     html = html.replace('<title>Shipping Business System</title>', '<title>HOP | Private preview</title>')
@@ -29,7 +31,7 @@ def generate():
     errors = handlers[handlers.index('function parsePayload_'):handlers.index('function config_')]
     demo = (ROOT / 'apps/web-ui/js/demo-data.js').read_text(encoding='utf-8')
     entry = (ROOT / 'tools/owner_preview.gs').read_text(encoding='utf-8')
-    return '\n\n'.join([entry, read('Shared.gs'), read('Store.gs'), setup, checks, handle, errors, demo,
+    return '\n\n'.join([entry, entry_core(read('Shared.gs')), batch_store(read('Store.gs')), setup, checks, handle, errors, demo,
                         'function previewHtml_() { return ' + json.dumps(html, ensure_ascii=True) + '; }\n'])
 
 

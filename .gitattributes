@@ -1,0 +1,3 @@
+docs/deploy/team/*.pdf binary
+docs/deploy/team/*.zip binary
+apps/google/team/*.csv -text whitespace=cr-at-eol

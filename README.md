@@ -10,6 +10,29 @@ Animated, responsive business dashboards and transaction management for a shippi
 | Import | CSV | CSV and Excel (.xlsx) |
 | Deploy guide | [docs/deploy/GOOGLE_DEPLOY.md](docs/deploy/GOOGLE_DEPLOY.md) | [docs/deploy/PROFESSIONAL_DEPLOY.md](docs/deploy/PROFESSIONAL_DEPLOY.md) |
 
+## Google Team and private testing
+
+For a new client with staff, download the [clean Team ZIP](docs/deploy/team/HOP-Google-Edition-v0.3.1-Clean.zip)
+and follow the [Team installation guide](docs/deploy/team/HOP-Google-Setup-Guide.pdf).
+To rebuild, run `python3 tools/google_team.py`. The ZIP in `build/google-team/` contains both
+Apps Script projects, the bilingual guide, staff instructions and two CSV templates.
+Keep the Owner project, pairing key, database and backups private. Only distribute the Dashboard
+link to registered staff. The Owner endpoint accepts signed requests from the Dashboard.
+The two projects require different deployment settings. Follow the guide before enabling access.
+
+For an existing [owner-only preview](docs/deploy/PRIVATE_PREVIEW.md), generate a replacement
+`Code.gs` with `python3 tools/owner_preview.py > HOP-Google-Preview.txt`. Keep the same project,
+spreadsheet properties and **Only myself** access. Save and test the development URL before
+editing the existing private deployment to use a new version. Do not run setup again.
+
+Both builds support **Transactions → Add transaction** and **Import Data → Preview & validate**.
+Start with the [blank CSV](apps/google/team/transactions-template.csv) or review
+[three fictional shipments](apps/google/team/transactions-examples.csv).
+The Team dashboard generates examples for the current role. By default, uploads skip existing
+transaction numbers within each year. Only the Team owner can replace matching records.
+Sales must use their assigned PIC. Operations must leave fees blank and ask Sales or the
+owner to complete DONE shipments. Management is read-only.
+
 ![Executive dashboard](docs/screenshots/executive.png)
 
 ## Highlights

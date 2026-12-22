@@ -1,0 +1,33 @@
+HOP Google Edition 0.3.1 | TEAM BUILD | Clean client install
+
+OWNER ONLY
+Read HOP-Google-Setup-Guide.pdf, pages 1-5, before starting.
+Create TWO NEW standalone Apps Script projects in the owner's account.
+01-Owner holds the private database service and daily backup job.
+02-Dashboard holds the web app that signs in each staff member.
+Each project needs its own Code.gs AND appsscript.json from the same folder.
+Keep both projects, the pairing key, database and backups private.
+Only send the Dashboard /exec link and STAFF-ACCESS.txt to registered staff.
+For an existing two-project team install, follow the update instructions on page 4.
+New installation only: No data is copied from any earlier installation.
+Use a separate pilot with fictional data before live use. Test restoration.
+If your Workspace policy blocks either deployment setting, stop and contact IT.
+
+KHUSUS PEMILIK
+Baca HOP-Google-Setup-Guide.pdf halaman 6-10 sebelum memulai.
+Buat DUA proyek Apps Script BARU di akun Google pemilik.
+01-Owner mengelola basis data privat dan pencadangan harian.
+02-Dashboard adalah aplikasi web untuk akses staf dengan akun masing-masing.
+Setiap proyek memerlukan Code.gs DAN appsscript.json dari folder yang sesuai.
+Rahasiakan kedua proyek, kunci penghubung, basis data dan cadangan.
+Kirim hanya tautan /exec Dashboard dan STAFF-ACCESS.txt kepada staf terdaftar.
+Untuk pembaruan edisi tim dua proyek, baca halaman 9.
+Instalasi baru dimulai dari kosong. Tidak ada pemindahan data lama.
+Uji dahulu di proyek terpisah dengan data fiktif, termasuk pemulihan cadangan.
+Jika opsi deployment dibatasi organisasi, hubungi tim TI.
+
+TRANSACTION FILES / FILE TRANSAKSI
+transactions-template.csv   Blank import template / Templat impor kosong
+transactions-examples.csv   Three fictional owner examples / Tiga contoh fiktif pemilik
+Use the blank template for company records. Staff can download role-specific examples in Import Data.
+Gunakan templat kosong untuk data perusahaan. Staf bisa mengunduh contoh sesuai peran di Import Data.

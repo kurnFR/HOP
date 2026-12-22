@@ -1,0 +1,50 @@
+HOP | Staff access
+1. Ask the owner to register the exact Google email you use for work.
+2. Open the Dashboard link from the owner in a browser profile signed in
+   to that account only. Bookmark the link ending in /exec.
+3. Confirm the project and owner. Review Google permissions for account
+   identity and connecting to the owner's service. Stop and ask the owner
+   if Google shows a warning, asks for Sheets/Drive access, or blocks you.
+4. Check your role and assigned records. Report unexpected access immediately.
+   If denied, ask the owner to check your account email, active status and
+   Sales PIC. You do not need spreadsheet or project access.
+5. Save your changes, close the tab and sign out on shared devices.
+   Never send passwords, login codes or downloaded company data to support.
+
+HOP | Akses staf
+1. Minta pemilik mendaftarkan alamat email Google yang Anda gunakan untuk bekerja.
+2. Buka tautan Dashboard dari pemilik dengan profil browser yang hanya masuk
+   ke akun itu. Simpan tautan berakhiran /exec.
+3. Periksa nama proyek, pemilik dan izin identitas serta koneksi ke layanan
+   pemilik. Berhenti dan hubungi pemilik jika Google menampilkan peringatan,
+   meminta akses Sheets/Drive, atau memblokir Anda.
+4. Periksa peran dan data Anda. Segera laporkan akses yang tidak sesuai.
+   Jika ditolak, minta pemilik memeriksa email, status aktif dan Sales PIC.
+   Anda tidak memerlukan akses ke spreadsheet atau proyek.
+5. Simpan perubahan, tutup tab, lalu keluar dari akun pada perangkat bersama.
+   Jangan kirim kata sandi, kode verifikasi atau data perusahaan ke tim dukungan.
+
+ADDING RECORDS
+Sales and Operations can use Transactions > Add transaction > Save.
+For multiple records open Import Data. Download Blank CSV or CSV with examples.
+The examples are fictional. Replace all sample rows before a real upload.
+Keep the column names and use UTF-8 CSV with commas. Enter the year and
+month (PERIODE 1 to 12), unique transaction number, shipment quantity,
+PIC SALES and status. Sales must use their linked PIC. Operations must
+leave FEE and PAYMENT FEE blank. Ask Sales or the owner to complete DONE.
+Select the file, click Preview & validate, review the results, then Commit import.
+Uploads skip existing transaction numbers in the same year. Use the edit
+form for permitted corrections. Management has read-only access.
+
+MENAMBAH DATA
+Sales dan Operations dapat memilih Transactions > Add transaction > Save.
+Untuk banyak baris buka Import Data. Unduh Blank CSV atau CSV with examples.
+Ganti seluruh baris contoh fiktif sebelum mengunggah data perusahaan.
+Pertahankan judul kolom dan gunakan CSV UTF-8 dengan pemisah koma.
+Isi tahun dan bulan (PERIODE 1 hingga 12), nomor transaksi unik, jumlah
+pengiriman, PIC SALES dan status. Sales wajib memakai PIC sendiri.
+Operations harus mengosongkan FEE dan PAYMENT FEE. Mintalah Sales atau
+pemilik untuk melengkapi transaksi DONE. Pilih file lalu klik Preview & validate.
+Periksa hasilnya lalu klik Commit import. Nomor yang sudah ada pada tahun
+yang sama akan dilewati. Koreksi melalui formulir sesuai izin masing-masing.
+Management hanya dapat membaca.
