@@ -15,6 +15,10 @@ If the account cannot be identified, use a browser profile signed into only the 
 
 The owner preview checks the signed-in and effective account on every call. Additional accounts in Administration do not grant access to this preview. For a team trial use the [two-project staging guide](GOOGLE_DEPLOY.md) with separate test identities and a fresh spreadsheet.
 
+## Check an existing trial
+
+Select `healthCheck` in the editor and click Run. Inspect the execution log for `PRIVATE`, four recognized tabs, valid headers and an active admin. This function only reads the configured test spreadsheet. Updating a working trial does not require another `startHop` run. Keep the web app set to **Only myself**.
+
 ## Give a client an independent trial
 
 Run `python tools/build.py --check` and `python tools/client_trial.py` at the repository root. The local ZIP contains the generated Code.gs, [setup instructions](CLIENT_TRIAL.txt), a CSV template and two synthetic rows. Give the client the ZIP after reviewing it. Keep your own spreadsheet, project and dashboard link private. The client runs setup in a fresh project under their account.

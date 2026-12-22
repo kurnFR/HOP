@@ -13,6 +13,7 @@ import pathlib
 import re
 import time
 from collections import defaultdict, deque
+from threading import Lock
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -90,16 +91,25 @@ async def api_error(_: Request, exc: ApiError):
 
 # ---------------- auth helpers ----------------
 _attempts: dict[str, deque] = defaultdict(deque)
+_attempts_lock = Lock()
+_next_sweep = 0.0
 
 
 def rate_limit(request: Request, limit=10, window=60):
     ip = request.client.host if request.client else 'unknown'
-    q, now = _attempts[ip], time.time()
-    while q and q[0] < now - window:
-        q.popleft()
-    if len(q) >= limit:
-        raise ApiError(429, 'RATE_LIMIT', 'Too many sign-in attempts. Wait a minute and try again.')
-    q.append(now)
+    global _next_sweep
+    with _attempts_lock:
+        now = time.time()
+        if len(_attempts) > 1000 and now >= _next_sweep:
+            for key in [k for k, dq in _attempts.items() if not dq or dq[-1] < now - window]:
+                _attempts.pop(key, None)
+            _next_sweep = now + window
+        q = _attempts[ip]
+        while q and q[0] < now - window:
+            q.popleft()
+        if len(q) >= limit:
+            raise ApiError(429, 'RATE_LIMIT', 'Too many sign-in attempts. Wait a minute and try again.')
+        q.append(now)
 
 
 def start_session(response: Response, email: str):
@@ -277,7 +287,7 @@ def export_csv(year: int | None = None, user=Depends(current_user)):
     w = csv.writer(buf)
     w.writerow([f.upper().replace('_', ' ') for f in fields])
     for r in rows:
-        w.writerow([("'" + str(v)) if isinstance(v, str) and v[:1] in '=+-@' else ('' if v is None else v) for v in (r.get(f) for f in fields)])
+        w.writerow([("'" + str(v)) if isinstance(v, str) and v.startswith(('=', '+', '-', '@', '\t', '\r', '\n')) else ('' if v is None else v) for v in (r.get(f) for f in fields)])
     return PlainTextResponse('\ufeff' + buf.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="transactions.csv"'})
 
 

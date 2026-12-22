@@ -1,6 +1,12 @@
 # Changelog
 All notable changes to both editions and the shared business rules.
 
+## Google hardening (2026-12-22)
+
+- Added early claim rejection, transient error handling and request validation in the Google API and UI proxy. Added owner diagnostics in the multi-user and private builds.
+- The API project uses a database-specific backup tag, owner checks and a 30-day default retention window. The single-owner trial retains its existing permissions.
+- Professional sign-in rate limiting removes stale entries and serializes concurrent updates. CSV exports protect leading control characters and preserve blank cells.
+
 ## Private trial and transaction import (2026-12-21)
 
 - Kept Google navigation inside the Apps Script frame and corrected first deployment instructions. Added a client trial ZIP builder using only generated code, instructions and synthetic CSVs.

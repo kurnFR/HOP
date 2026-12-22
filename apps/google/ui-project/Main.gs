@@ -22,18 +22,29 @@ function include(name) {
 /** Browser entry point (google.script.run.apiCall). Runs as the signed-in user. */
 function apiCall(action, payloadJson) {
   try {
-    var url = PropertiesService.getScriptProperties().getProperty('API_URL');
+    var url = String(PropertiesService.getScriptProperties().getProperty('API_URL') || '').trim();
     if (!url) return JSON.stringify({ ok: false, error: 'SETUP: API_URL is not configured in the UI project.' });
-    var payload = JSON.parse(payloadJson || '{}');
+    if (!/^https:\/\/script\.google\.com\/macros\/(?:a\/[a-zA-Z0-9.-]+\/)?s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
+      return JSON.stringify({ ok: false, error: 'SETUP: API_URL must be an Apps Script Web app /exec URL.' });
+    }
+    var payload;
+    try {
+      payload = JSON.parse(payloadJson || '{}');
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error();
+    } catch (_) {
+      return JSON.stringify({ ok: false, error: 'BAD_REQUEST: Invalid request payload.' });
+    }
     var res = UrlFetchApp.fetch(url, {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
       payload: JSON.stringify({ idToken: ScriptApp.getIdentityToken(), action: String(action), payload: payload })
     });
     if (res.getResponseCode() !== 200) return JSON.stringify({ ok: false, error: 'API unavailable (HTTP ' + res.getResponseCode() + ')' });
-    return res.getContentText();
+    var result = JSON.parse(res.getContentText());
+    if (!result || typeof result.ok !== 'boolean') throw new Error();
+    return JSON.stringify(result);
   } catch (err) {
-    console.error(err && err.stack || err);
-    return JSON.stringify({ ok: false, error: 'Request failed: ' + (err && err.message || err) });
+    console.error('Could not complete the API request.');
+    return JSON.stringify({ ok: false, error: 'Request failed. Please reload and try again.' });
   }
 }
 

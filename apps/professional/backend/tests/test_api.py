@@ -240,3 +240,34 @@ def test_invalid_period_and_amount_cannot_be_silently_imported(admin):
             'transaction_number': 'BAD-DATE', 'year': year, 'month': month,
             'sales_pic': 'ANDI', 'project_status': 'PENDING', 'number_of_shipment': 1})
         assert response.status_code == 422, response.text
+
+
+def test_rate_limit_expires_idle_clients_and_preserves_recent_attempts(monkeypatch):
+    from collections import defaultdict, deque
+    from types import SimpleNamespace
+    from app import main
+
+    buckets = defaultdict(deque, {str(i): deque([1]) for i in range(1001)})
+    buckets['recent'] = deque([995])
+    monkeypatch.setattr(main, '_attempts', buckets)
+    monkeypatch.setattr(main, '_next_sweep', 0)
+    monkeypatch.setattr(main, 'time', SimpleNamespace(time=lambda: 1000))
+    request = SimpleNamespace(client=SimpleNamespace(host='recent'))
+    main.rate_limit(request, limit=2)
+    assert list(buckets) == ['recent']
+    assert list(buckets['recent']) == [995, 1000]
+    with pytest.raises(main.ApiError) as exc:
+        main.rate_limit(request, limit=2)
+    assert exc.value.status == 429
+
+
+def test_export_escapes_control_characters_and_preserves_blank_values(monkeypatch):
+    import csv
+    import io
+    from app import main
+
+    values = ['\tvalue', '\rvalue', '\nvalue', '=1', '+1', '-1', '@x', '', None, 12]
+    monkeypatch.setattr(main.service, 'visible_rows', lambda user: ([{'notes': v} for v in values], []))
+    response = main.export_csv(user={'role': 'ADMIN'})
+    rows = list(csv.DictReader(io.StringIO(response.body.decode('utf-8-sig'), newline='')))
+    assert [r['NOTES'] for r in rows] == ["'" + v for v in values[:7]] + ['', '', '12']

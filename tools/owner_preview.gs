@@ -50,6 +50,13 @@ function requirePreview_() {
   return email;
 }
 
+function healthCheck() {
+  var result = checkDatabase_(requirePreview_());
+  result.authMode = 'PRIVATE';
+  console.log('Private health check: ' + JSON.stringify(result));
+  return result;
+}
+
 function doGet() {
   requirePreview_();
   return HtmlService.createHtmlOutput(previewHtml_()).setTitle('HOP | Private preview')
@@ -58,7 +65,7 @@ function doGet() {
 
 function apiCall(action, payloadJson) {
   try {
-    return JSON.stringify(handle_(requirePreview_(), action, JSON.parse(payloadJson || '{}')));
+    return JSON.stringify(handle_(requirePreview_(), action, parsePayload_(payloadJson)));
   } catch (err) {
     return JSON.stringify({ok:false, error:publicError_(err)});
   }
