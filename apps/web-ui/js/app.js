@@ -40,7 +40,7 @@
     plus: 'M12 5v14M5 12h14', download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3', refresh: 'M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15',
     sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
     moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z', music: 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
-    menu: 'M3 12h18M3 6h18M3 18h18', x: 'M18 6L6 18M6 6l12 12', filter: 'M22 3H2l8 9.46V19l4 2v-8.54L22 3z', logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+    menu: 'M3 12h18M3 6h18M3 18h18', sidebar: 'M3 4h18v16H3zM9 4v16', x: 'M18 6L6 18M6 6l12 12', filter: 'M22 3H2l8 9.46V19l4 2v-8.54L22 3z', logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
     trophy: 'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3', save: 'M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8'
   };
   function ic(name) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + (P[name] || P.box) + '"/></svg>'; }
@@ -215,12 +215,12 @@
     var demoSwitch = S.mode === 'demo' ? '<label class="f me-actions">Demo: view as role<select class="inp" id="demoRole">' +
       opts(A.demoUsers().map(function (u) { return { v: u.email, l: u.name + ' · ' + u.role }; }), me.email) + '</select></label>' : '';
     document.getElementById('root').innerHTML =
-      '<div class="app"><aside class="sidebar" id="sidebar" aria-label="Main navigation">' +
+      '<div class="app' + (isSidebarHidden() ? ' sidebar-hidden' : '') + '"><aside class="sidebar" id="sidebar" aria-label="Main navigation">' +
       '<div class="brand"><span class="logo">' + ic('ship') + '</span><div><b>Shipping Business</b><small>' + (S.mode === 'google' ? 'Google Edition' : S.mode === 'rest' ? 'Professional Edition' : 'Demo · synthetic data') + '</small></div></div>' +
       '<nav class="nav">' + nav + '</nav>' +
       '<div class="me"><div class="who"><span class="avatar">' + h(initials) + '</span><div><b>' + h(me.name || me.email) + '</b><small>' + h(policy().label || me.role) + (me.sales_pic ? ' · ' + h(me.sales_pic) : '') + '</small></div></div>' +
       demoSwitch + (S.mode === 'rest' ? '<button class="btn sm me-actions" id="logout">' + ic('logout') + 'Sign out</button>' : '') + '</div></aside>' +
-      '<main class="main" id="main"><div class="play-bar" id="playBar" aria-hidden="true"><i></i></div><header class="topbar"><button class="btn icon menu-btn" id="menuBtn" aria-label="Open menu">' + ic('menu') + '</button>' +
+      '<main class="main" id="main"><div class="play-bar" id="playBar" aria-hidden="true"><i></i></div><header class="topbar"><button class="btn icon menu-btn" id="menuBtn" aria-label="Open menu">' + ic('menu') + '</button><button class="btn icon sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="' + (!isSidebarHidden()) + '" title="' + (isSidebarHidden() ? 'Show sidebar' : 'Hide sidebar') + '" aria-label="' + (isSidebarHidden() ? 'Show sidebar' : 'Hide sidebar') + '">' + ic('sidebar') + '</button>' +
       '<div class="ttl"><h1 id="pageTitle"></h1><div class="sub" id="pageSub"></div></div>' +
       '<div class="pulse-box" title="Live data rhythm"><span class="live"><i></i>LIVE</span>' +
       '<svg class="ecg" viewBox="0 0 120 28" aria-hidden="true"><defs><linearGradient id="ecgGrad" x1="0" x2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".6" stop-color="#a78bfa"/><stop offset="1" stop-color="#f472b6"/></linearGradient></defs>' +
@@ -236,7 +236,7 @@
   }
 
   function bindShell() {
-    $('#menuBtn').addEventListener('click', function () { toggleMenu(true); });
+    $('#menuBtn').addEventListener('click', function () { toggleMenu(true); }); var sbBtn = $('#sidebarToggle'); if (sbBtn) sbBtn.addEventListener('click', function () { toggleSidebar(); });
     $('#themeBtn').addEventListener('click', function () {
       var light = document.documentElement.getAttribute('data-theme') !== 'light';
       document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
@@ -258,7 +258,7 @@
     var lo = $('#logout');
     if (lo) lo.addEventListener('click', function () { A.logout().then(function () { location.reload(); }); });
   }
-  function toggleMenu(open) {
+  function isSidebarHidden() { try { return localStorage.getItem('sbs-sidebar-hidden') === '1'; } catch (e) { return false; } } function toggleSidebar(forceHidden) { var app = $('.app'); if (!app) return; var hidden = typeof forceHidden === 'boolean' ? forceHidden : !app.classList.contains('sidebar-hidden'); app.classList.toggle('sidebar-hidden', hidden); var btn = $('#sidebarToggle'); if (btn) { var label = hidden ? 'Show sidebar' : 'Hide sidebar'; btn.setAttribute('aria-expanded', String(!hidden)); btn.setAttribute('title', label); btn.setAttribute('aria-label', label); } try { localStorage.setItem('sbs-sidebar-hidden', hidden ? '1' : '0'); } catch (e) { /* */ } } function toggleMenu(open) {
     var sb = $('#sidebar'); sb.classList.toggle('open', open);
     var scrim = $('.scrim');
     if (open && !scrim) { scrim = document.createElement('div'); scrim.className = 'scrim'; scrim.addEventListener('click', function () { toggleMenu(false); }); document.body.appendChild(scrim); }
