@@ -74,7 +74,7 @@ def build(dest_root):
     app=cut(app,'    var demoSwitch','    document.getElementById')
     app=cut(app,"' + (S.mode === 'google' ? 'Google Edition'",'</small>', 'Google Edition')
     app=cut(app,'      demoSwitch +',"</div></aside>", "      '")
-    app=cut(app,"    var demo = $('#demoRole');",'  }\n  function toggleMenu')
+    app=cut(app,"    var demo = $('#demoRole');",'  }\n  function isSidebarHidden')
 
     app=cut(app,"      if (e.status === 401", "      loader('<b>Access")
     app=cut(app,'  function showLogin','  function start()')
