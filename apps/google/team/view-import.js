@@ -2,7 +2,7 @@
     var st = S.imp, owner = S.me.role === 'ADMIN';
     var modes=[{v:'skip',l:'Skip (keep existing)'}];
     if(owner)modes.push({v:'update',l:'Update existing'});
-    var tips = owner ? 'Skip matches by transaction number and year. Update existing replaces the whole row.' :
+    var tips = owner ? 'Skip matches by transaction number and year. Update existing changes only the columns in your file; a blank cell clears that value.' :
       policy().scope==='OWN' ? 'New records only. Use your assigned Sales PIC: '+h(S.me.sales_pic)+'. Existing numbers in the same year are skipped.' :
       'New records only. Leave FEE and PAYMENT FEE blank. Sales or the owner completes DONE shipments.';
     v.innerHTML = '<div class="grid"><section class="card span-5"><div class="card-h"><div><h3>1 · Choose file</h3><p>' + tips + '</p></div></div>' +

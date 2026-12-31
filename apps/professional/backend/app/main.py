@@ -241,7 +241,9 @@ def read_table(filename: str, content: bytes):
         return table, int(m.group(1)) if m else None
     if name.endswith('.csv') or name.endswith('.txt'):
         text = content.decode('utf-8-sig', errors='replace')
-        return [row for row in csv.reader(io.StringIO(text)) if any(str(c).strip() for c in row)], None
+        header = re.sub(r'"[^"]*"', '', (text.splitlines() or [''])[0])
+        delimiter = ';' if header.count(';') > header.count(',') else ','
+        return [row for row in csv.reader(io.StringIO(text), delimiter=delimiter) if any(str(c).strip() for c in row)], None
     raise ApiError(415, 'BAD_REQUEST', 'Upload a .csv or .xlsx file')
 
 

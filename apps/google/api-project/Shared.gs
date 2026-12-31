@@ -60,7 +60,17 @@ var SBSCalc = (function () {
   function round2(v) { return Math.round((v + Number.EPSILON) * 100) / 100; }
 
   /** Parse numbers from Excel/CSV text: "7,500,000", "7.500.000", "45000", "Rp 1.2". Returns null if not numeric. */
+  /** Money and size fields: a single dot before exactly three digits is a thousands separator (750.000 = 750000). */
   function parseNumber(v) {
+    if (typeof v === 'string') {
+      var t = v.trim().replace(/^rp\.?\s*/i, '').replace(/\s/g, '');
+      if (/^-?[1-9]\d{0,2}\.\d{3}$/.test(t)) return Number(t.replace('.', ''));
+    }
+    return parseDecimal(v);
+  }
+
+  /** Shipment counts and stay days: a single dot stays a decimal point. */
+  function parseDecimal(v) {
     if (v === null || v === undefined || v === '') return null;
     if (isNum(v)) return v;
     var s = String(v).trim().replace(/^rp\.?\s*/i, '').replace(/\s/g, '');
@@ -124,6 +134,31 @@ var SBSCalc = (function () {
     else if (expected && normalizeKey(out.performance_shipment) !== expected) flags.push('PERFORMANCE_RULE_MISMATCH');
     out._flags = flags;
     return out;
+  }
+
+  /**
+   * Apply only the fields listed in `present` on top of a stored record. Everything else is kept.
+   * Stay totals and performance that were derived from the old stays are cleared so derive() recomputes them.
+   */
+  function mergeRecord(existing, changes, present) {
+    var out = {}, has = {}, k;
+    for (k in existing) if (k.charAt(0) !== '_') out[k] = existing[k];
+    present.forEach(function (f) { if (f && f !== 'source_no') { has[f] = true; out[f] = changes[f]; } });
+    if (has.demurrage && (changes.demurrage_note || !has.demurrage_note)) out.demurrage_note = changes.demurrage_note || '';
+    if ((has.stay_pol || has.stay_pod) && !has.total_stay && existing.total_stay === num(existing.stay_pol) + num(existing.stay_pod)) {
+      out.total_stay = null;
+      if (!has.performance_shipment && existing.performance_shipment === classifyPerformance(existing.total_stay)) out.performance_shipment = '';
+    }
+    return out;
+  }
+
+  /** Validate the record that will actually be stored, keeping the file's unreadable-number errors. */
+  function validateImport(record, malformed) {
+    var e = validate(record);
+    (malformed || []).forEach(function (f) {
+      if (!e.some(function (x) { return x.field === f && x.severity === 'error'; })) e.push({ field: f, message: 'Must be numeric', severity: 'error' });
+    });
+    return e;
   }
 
   /** Validation for create/update/import. Returns list of {field, message, severity}. */
@@ -486,8 +521,11 @@ var SBSCalc = (function () {
     'FEE': 'fee', 'PAYMENT FEE': 'payment_fee_status', 'STATUS PROJECT': 'project_status', 'PROJECT STATUS': 'project_status',
     'TOTAL BUSSINESS': 'total_business', 'TOTAL BUSINESS': 'total_business', 'PRORATE': 'prorate',
     'DEMMURAGE': 'demurrage', 'DEMURRAGE': 'demurrage', 'STAY POL': 'stay_pol', 'STAY POD': 'stay_pod', 'TOTAL STAY': 'total_stay',
-    'PERFORMANCE SHIPMENT': 'performance_shipment', 'ISSUE': 'issue', 'KETERANGAN': 'notes', 'NOTES': 'notes', 'INVOICE GROUP': 'invoice_group_id'
+    'PERFORMANCE SHIPMENT': 'performance_shipment', 'ISSUE': 'issue', 'KETERANGAN': 'notes', 'NOTES': 'notes', 'INVOICE GROUP': 'invoice_group_id',
+    'INVOICE GROUP ID': 'invoice_group_id', 'DEADWEIGHT DF': 'deadweight_df', 'VESSEL SIZE': 'vessel_size',
+    'PAYMENT FEE STATUS': 'payment_fee_status', 'DEMURRAGE NOTE': 'demurrage_note'
   };
+  var DECIMAL_FIELDS = ['number_of_shipment', 'stay_pol', 'stay_pod', 'total_stay'];
   var NUMERIC_FIELDS = ['number_of_shipment', 'vessel_size', 'deadweight_df', 'freight_rate', 'fee', 'total_business', 'demurrage', 'stay_pol', 'stay_pod', 'total_stay', 'year'];
 
   /** Map header row -> field per column index. Handles duplicate FREIGHT and blank J/Q columns of the source layout. */
@@ -519,6 +557,8 @@ var SBSCalc = (function () {
       mapping.forEach(function (f, c) {
         if (!f) return;
         var v = src[c];
+        // Undo the formula-injection guard that our own CSV export adds.
+        if (typeof v === 'string' && /^'[=+\-@]/.test(v)) v = v.slice(1);
         if (f === 'month') r.month = parseMonth(v);
         else if (f === 'transaction_number') r.transaction_number = normalizeText(v);
         else if (f === 'prorate') r.prorate = v === null || v === undefined ? '' : normalizeText(v);
@@ -527,7 +567,7 @@ var SBSCalc = (function () {
           if (dn === null && normalizeText(v)) demNote = normalizeText(v);
           r.demurrage = dn;
         } else if (NUMERIC_FIELDS.indexOf(f) >= 0) {
-          r[f] = parseNumber(v);
+          r[f] = (DECIMAL_FIELDS.indexOf(f) >= 0 ? parseDecimal : parseNumber)(v);
           if (r[f] === null && normalizeText(v)) malformed.push(f);
         }
         else r[f] = normalizeText(v);
@@ -543,6 +583,7 @@ var SBSCalc = (function () {
       r.project_status = normalizeStatus(r.project_status);
       r.payment_fee_status = normalizeKey(r.payment_fee_status);
       var d = derive(r);
+      d._malformed = malformed;
       d._errors = validate(d);
       malformed.forEach(function (field) {
         if (!d._errors.some(function (e) { return e.field === field && e.severity === 'error'; }))
@@ -557,13 +598,23 @@ var SBSCalc = (function () {
   function parseCSV(text) {
     var out = [], row = [], cur = '', q = false;
     text = String(text).replace(/^\uFEFF/, '');
+    // Excel with Indonesian regional settings separates columns with ";". Decide from the header line.
+    var commas = 0, semis = 0;
+    for (var h = 0, hq = false; h < text.length; h++) {
+      var hc = text[h];
+      if (hc === '"') hq = !hq;
+      else if (!hq && (hc === '\n' || hc === '\r')) break;
+      else if (!hq && hc === ',') commas++;
+      else if (!hq && hc === ';') semis++;
+    }
+    var sep = semis > commas ? ';' : ',';
     for (var i = 0; i < text.length; i++) {
       var ch = text[i];
       if (q) {
         if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
         else cur += ch;
       } else if (ch === '"') q = true;
-      else if (ch === ',') { row.push(cur); cur = ''; }
+      else if (ch === sep) { row.push(cur); cur = ''; }
       else if (ch === '\n') { row.push(cur); out.push(row); row = []; cur = ''; }
       else if (ch === '\r') { /* skip */ }
       else cur += ch;
@@ -587,7 +638,7 @@ var SBSCalc = (function () {
   return {
     VERSION: '0.3.1', MONTHS: MONTHS, TARGET_TYPES: TARGET_TYPES, STATUSES: STATUSES, ENTITY_FIELD: ENTITY_FIELD,
     REALIZATION_FIELD: REALIZATION_FIELD, BANDS: BANDS, PERFORMANCE_ORDER: PERFORMANCE_ORDER,
-    isNum: isNum, round2: round2, parseNumber: parseNumber, parseMonth: parseMonth, normalizeText: normalizeText,
+    isNum: isNum, round2: round2, parseNumber: parseNumber, parseDecimal: parseDecimal, mergeRecord: mergeRecord, validateImport: validateImport, parseMonth: parseMonth, normalizeText: normalizeText,
     normalizeKey: normalizeKey, normalizeStatus: normalizeStatus, isDone: isDone, classifyPerformance: classifyPerformance,
     derive: derive, validate: validate, filterRows: filterRows, achievementScope: achievementScope, sum: sum,
     invoiceEquivalents: invoiceEquivalents, doneRows: doneRows, achievement: achievement, band: band,
@@ -721,7 +772,7 @@ var SBSCore = (function () {
     var r = {};
     TX_FIELDS.forEach(function (f) {
       var v = input[f];
-      if (NUMERIC.indexOf(f) >= 0) r[f] = (v === '' || v === undefined || v === null) ? null : (C.isNum(v) ? v : C.parseNumber(v));
+      if (NUMERIC.indexOf(f) >= 0) r[f] = (v === '' || v === undefined || v === null) ? null : (C.isNum(v) ? v : (['number_of_shipment', 'stay_pol', 'stay_pod', 'total_stay'].indexOf(f) >= 0 ? C.parseDecimal(v) : C.parseNumber(v)));
       else r[f] = C.normalizeText(v);
       if (UPPER.indexOf(f) >= 0 && r[f]) r[f] = C.normalizeKey(r[f]);
     });
@@ -766,8 +817,11 @@ var SBSCore = (function () {
         if (input.id && !existing) fail('NOT_FOUND', 'Transaction not found');
         var visible = existing ? R.scopeRows(user, [existing]).length > 0 : true;
         if (!visible) fail('NOT_FOUND', 'Transaction not found');
-        var incoming = clean(input);
-        incoming.version = input.version;
+        var version = input.version;
+        // Fields left out of an update keep their stored values.
+        var full = existing ? C.mergeRecord(existing, input, Object.keys(input).filter(function (k) { return TX_FIELDS.indexOf(k) >= 0; })) : input;
+        var incoming = clean(full);
+        incoming.version = version;
         incoming = R.authorizeWrite(user, existing, incoming);
         if (existing && Number(input.version) !== Number(existing.version)) {
           fail('CONFLICT', 'This transaction was changed by ' + existing.updated_by + ' at ' + existing.updated_at + '. Reload and try again.');
@@ -860,6 +914,7 @@ var SBSCore = (function () {
       if (!table || table.length < 2) fail('VALIDATION', 'The file has no data rows');
       if (table.length > 5001) fail('VALIDATION', 'Import limited to 5000 rows per file');
       var mapped = C.mapImportRows(table, defaultYear);
+      if (mapped.mapping.indexOf('transaction_number') < 0) fail('VALIDATION', 'Missing transaction number column. Check the header row.');
       var unmapped = mapped.mapping.filter(function (m) { return !m; }).length;
       // Re-read the matching rows inside the write lock, including their versions.
       return commit ? store.withLock(applyImport) : applyImport();
@@ -869,26 +924,38 @@ var SBSCore = (function () {
         var seen = {}, plan = [];
         mapped.rows.forEach(function (r) {
           var key = C.normalizeKey(r.transaction_number) + '|' + r.year;
-          var errors = (r._errors || []).filter(function (e) { return e.severity === 'error'; });
+          // An update is judged on the merged record below, not on the file's partial row.
+          var isUpdate = mode === 'update' && existing.some(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; });
+          var errors = isUpdate ? [] : (r._errors || []).filter(function (e) { return e.severity === 'error'; });
           var warnings = (r._errors || []).filter(function (e) { return e.severity !== 'error'; });
           var action;
           if (seen[key]) { action = 'reject'; errors.push({ field: 'transaction_number', message: 'Duplicate within file' }); }
           seen[key] = true;
           var match = existing.filter(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; })[0];
           if (!action) action = errors.length ? 'reject' : match ? (mode === 'update' ? 'update' : 'skip') : 'insert';
-          plan.push({ row: r, match: match, action: action, errors: errors, warnings: warnings });
+          var record = stripInternal(r);
+          if (action === 'insert' || action === 'update') {
+            // Validate what will be stored: merged with the existing row and limited by the user's role.
+            if (action === 'update') record = C.mergeRecord(match, r, mapped.mapping);
+            record = C.derive(R.authorizeWrite(user, action === 'update' ? match : null, record));
+            var found = C.validateImport(record, r._malformed);
+            errors = found.filter(function (e) { return e.severity === 'error'; });
+            warnings = found.filter(function (e) { return e.severity !== 'error'; });
+            if (errors.length) action = 'reject';
+          }
+          plan.push({ row: r, record: record, match: match, action: action, errors: errors, warnings: warnings });
         });
         var summary = { insert: 0, update: 0, skip: 0, reject: 0, skippedNonData: mapped.rejected.length, unmappedColumns: unmapped };
         plan.forEach(function (p) { summary[p.action]++; });
         var preview = plan.map(function (p) {
-          var o = stripInternal(p.row); o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
+          var o = stripInternal(R.scopeRows(user, [p.record])[0] || p.record); o.source_row = p.row.source_row; o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
         });
         if (!commit) return { summary: summary, preview: preview, nonData: mapped.rejected };
         var now = store.now(), done = { insert: 0, update: 0 };
         plan.forEach(function (p) {
           if (p.action !== 'insert' && p.action !== 'update') return;
-          var rec = R.authorizeWrite(user, p.match, stripInternal(p.row));
-          delete rec.source_no;
+          var rec = stripInternal(p.record);
+          delete rec.source_no; delete rec.source_row;
           rec.updated_at = now; rec.updated_by = user.email;
           if (p.action === 'update') {
             rec.id = p.match.id; rec.version = Number(p.match.version) + 1; rec.created_at = p.match.created_at; rec.created_by = p.match.created_by;

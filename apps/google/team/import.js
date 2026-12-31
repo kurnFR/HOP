@@ -11,6 +11,7 @@
       ['transaction_number','number_of_shipment','month','sales_pic','project_status'].forEach(function(k){
         if(cols.indexOf(k)<0) fail('VALIDATION','Missing '+k+' column. Use the comma-separated CSV template.');
       });
+      if (mapped.mapping.indexOf('transaction_number') < 0) fail('VALIDATION', 'Missing transaction number column. Check the header row.');
       var unmapped = mapped.mapping.filter(function (m) { return !m; }).length;
       // Re-read the matching rows inside the write lock, including their versions.
       return commit ? store.withLock(applyImport) : applyImport();
@@ -21,7 +22,9 @@
         existing.forEach(function(x){byKey[C.normalizeKey(x.transaction_number)+'|'+x.year]=x;});
         mapped.rows.forEach(function (r) {
           var key = C.normalizeKey(r.transaction_number) + '|' + r.year;
-          var errors = (r._errors || []).filter(function (e) { return e.severity === 'error'; });
+          // An update is judged on the merged record below, not on the file's partial row.
+          var isUpdate = mode === 'update' && existing.some(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; });
+          var errors = isUpdate ? [] : (r._errors || []).filter(function (e) { return e.severity === 'error'; });
           var warnings = (r._errors || []).filter(function (e) { return e.severity !== 'error'; });
           var action;
           if (seen[key]) { action = 'reject'; errors.push({ field: 'transaction_number', message: 'Duplicate within file' }); }
@@ -36,19 +39,29 @@
           }
           if (table[r.source_row-1].length>table[0].length) errors.push({field:'columns',message:'Extra values. Check commas and column positions.'});
           if (!action) action = errors.length ? 'reject' : match ? (mode === 'update' ? 'update' : 'skip') : 'insert';
-          plan.push({ row: r, match: match, action: action, errors: errors, warnings: warnings });
+          var record = stripInternal(r);
+          if (action === 'insert' || action === 'update') {
+            // Validate what will be stored: merged with the existing row and limited by the user's role.
+            if (action === 'update') record = C.mergeRecord(match, r, mapped.mapping);
+            record = C.derive(R.authorizeWrite(user, action === 'update' ? match : null, record));
+            var found = C.validateImport(record, r._malformed);
+            errors = found.filter(function (e) { return e.severity === 'error'; });
+            warnings = found.filter(function (e) { return e.severity !== 'error'; });
+            if (errors.length) action = 'reject';
+          }
+          plan.push({ row: r, record: record, match: match, action: action, errors: errors, warnings: warnings });
         });
         var summary = { insert: 0, update: 0, skip: 0, reject: 0, skippedNonData: mapped.rejected.length, unmappedColumns: unmapped };
         plan.forEach(function (p) { summary[p.action]++; });
         var preview = plan.map(function (p) {
-          var o = stripInternal(p.row); o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
+          var o = stripInternal(R.scopeRows(user, [p.record])[0] || p.record); o.source_row = p.row.source_row; o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
         });
         if (!commit) return { summary: summary, preview: preview, nonData: mapped.rejected };
         var now = store.now(), pending = [], done = { insert: 0, update: 0 };
         plan.forEach(function (p) {
           if (p.action !== 'insert' && p.action !== 'update') return;
-          var rec = R.authorizeWrite(user, p.match, stripInternal(p.row));
-          delete rec.source_no;
+          var rec = stripInternal(p.record);
+          delete rec.source_no; delete rec.source_row;
           rec.updated_at = now; rec.updated_by = user.email;
           if (p.action === 'update') {
             rec.id = p.match.id; rec.version = Number(p.match.version) + 1; rec.created_at = p.match.created_at; rec.created_by = p.match.created_by;
