@@ -85,3 +85,10 @@ test('current data download: only edited rows update, new numbers insert', () =>
   assert.equal(rows[1].vessel_size, 1.125);
   assert.equal(rows.length, 3);
 });
+
+test('suggestions match the start of any word and rank by use', () => {
+  const values = ['PT ABC', 'PT ABC', 'ABADI JAYA', 'CV LABUAN', 'PT XYZ', 'pt abc', ''];
+  assert.deepEqual(C.suggest(values, 'ab'), ['ABADI JAYA', 'PT ABC', 'CV LABUAN']);
+  assert.deepEqual(C.suggest(values, 'PT A'), ['PT ABC']);
+  assert.deepEqual(C.suggest(values, ''), []);
+});

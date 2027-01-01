@@ -159,6 +159,29 @@ var SBSCalc = (function () {
     return e;
   }
 
+  /**
+   * Existing values matching what the user typed: exact, then start of text, then start of a word
+   * ("AB" finds "PT ABC"), then anywhere. The more often a value is used, the higher it ranks.
+   */
+  function suggest(values, typed, limit) {
+    var q = normalizeKey(typed);
+    if (!q) return [];
+    var found = Object.create(null);
+    (values || []).forEach(function (raw) {
+      var text = normalizeText(raw), key = text.toUpperCase();
+      if (!text) return;
+      if (found[key]) { found[key].count++; return; }
+      var at = key.indexOf(q), rank = -1;
+      if (key === q) rank = 0;
+      else if (at === 0) rank = 1;
+      else if (at > 0) rank = (' ' + key.replace(/[^A-Z0-9]+/g, ' ')).indexOf(' ' + q) >= 0 ? 2 : (q.length > 1 ? 3 : -1);
+      if (rank >= 0) found[key] = { text: text, rank: rank, count: 1 };
+    });
+    return Object.keys(found).map(function (k) { return found[k]; })
+      .sort(function (a, b) { return a.rank - b.rank || b.count - a.count || a.text.localeCompare(b.text); })
+      .slice(0, limit || 8).map(function (x) { return x.text; });
+  }
+
   /** Validation for create/update/import. Returns list of {field, message, severity}. */
   function validate(r) {
     var e = [];
@@ -637,7 +660,7 @@ var SBSCalc = (function () {
   return {
     VERSION: '0.3.1', MONTHS: MONTHS, TARGET_TYPES: TARGET_TYPES, STATUSES: STATUSES, ENTITY_FIELD: ENTITY_FIELD,
     REALIZATION_FIELD: REALIZATION_FIELD, BANDS: BANDS, PERFORMANCE_ORDER: PERFORMANCE_ORDER,
-    isNum: isNum, round2: round2, parseNumber: parseNumber, parseDecimal: parseDecimal, mergeRecord: mergeRecord, validateImport: validateImport, parseMonth: parseMonth, normalizeText: normalizeText,
+    isNum: isNum, round2: round2, parseNumber: parseNumber, parseDecimal: parseDecimal, mergeRecord: mergeRecord, suggest: suggest, validateImport: validateImport, parseMonth: parseMonth, normalizeText: normalizeText,
     normalizeKey: normalizeKey, normalizeStatus: normalizeStatus, isDone: isDone, classifyPerformance: classifyPerformance,
     derive: derive, validate: validate, filterRows: filterRows, achievementScope: achievementScope, sum: sum,
     invoiceEquivalents: invoiceEquivalents, doneRows: doneRows, achievement: achievement, band: band,
