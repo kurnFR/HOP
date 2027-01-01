@@ -235,28 +235,34 @@ class Service:
                 if not action:
                     action = 'reject' if errors else ('update' if mode == 'update' else 'skip') if match else 'insert'
                 record = {k: v for k, v in r.items() if not k.startswith('_')}
+                changes = []
                 if action in ('insert', 'update'):
                     # Validate what will be stored: merged with the existing row and limited by the user's role.
                     if action == 'update':
                         record = C.merge_record(match, r, mapped['mapping'])
                     record = C.derive(R.authorize_write(user, match if action == 'update' else None, record))
+                    if action == 'update':
+                        changes = [f for f in C.TX_FIELDS if str('' if match.get(f) is None else C.num_out(match[f]) if C.is_num(match[f]) else match[f])
+                                   != str('' if record.get(f) is None else C.num_out(record[f]) if C.is_num(record[f]) else record[f])]
+                        if not changes and not r['_malformed']:
+                            action = 'skip'  # identical row: keep its version and audit trail
                     found = C.validate_import(record, r['_malformed'])
-                    errors = [e for e in found if e['severity'] == 'error']
+                    errors = [] if action == 'skip' else [e for e in found if e['severity'] == 'error']
                     warnings = [e for e in found if e['severity'] != 'error']
                     if errors:
                         action = 'reject'
-                plan.append((r, match, action, errors, warnings, record))
+                plan.append((r, match, action, errors, warnings, record, changes))
             summary = {'insert': 0, 'update': 0, 'skip': 0, 'reject': 0, 'skippedNonData': len(mapped['rejected']),
                        'unmappedColumns': sum(1 for m in mapped['mapping'] if not m)}
             for x in plan:
                 summary[x[2]] += 1
             if not commit:
                 preview = [{**{k: v for k, v in R.mask_row(user, rec).items() if not k.startswith('_')}, 'source_row': r['source_row'],
-                            '_action': a, '_errors': e, '_warnings': w, '_flags': r['_flags']}
-                           for r, m, a, e, w, rec in plan]
+                            '_action': a, '_errors': e, '_warnings': w, '_flags': r['_flags'], '_changes': ch}
+                           for r, m, a, e, w, rec, ch in plan]
                 return {'summary': summary, 'preview': preview, 'nonData': mapped['rejected']}
             now, done = now_iso(), {'insert': 0, 'update': 0}
-            for r, match, action, _, _, record in plan:
+            for r, match, action, _, _, record, _ in plan:
                 if action not in ('insert', 'update'):
                     continue
                 rec = {k: v for k, v in record.items() if k in TX_COLUMNS}

@@ -4,6 +4,7 @@ All notable changes to both editions and the shared business rules.
 ## Unreleased
 
 ### Fixed
+- Import page: "Download current data", a list of changed fields per row, and identical rows are no longer rewritten.
 - Money values such as `750.000` were read as 750.
 - "Update existing" and partial API updates erased or replaced fields that were not supplied.
 - Exported CSV columns were not all recognised on re-import.

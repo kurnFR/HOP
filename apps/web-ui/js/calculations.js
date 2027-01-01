@@ -625,6 +625,7 @@ var SBSCalc = (function () {
     function esc(v) {
       if (v === null || v === undefined) return '';
       var s = String(v);
+      if (typeof v === 'number' && /^-?[1-9]\d{0,2}\.\d{3}$/.test(s)) s += '0'; // 1.125 would otherwise re-import as 1125
       if (/^[=+\-@]/.test(s)) s = "'" + s; // spreadsheet formula-injection guard
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }

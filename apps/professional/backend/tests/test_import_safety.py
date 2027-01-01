@@ -66,3 +66,12 @@ def test_partial_semicolon_import_and_partial_patch_keep_other_fields(admin):
 def test_missing_transaction_column_is_refused(admin):
     status, _ = upload(admin, 'FOO\n1\n', False)
     assert status == 422
+
+
+def test_reimport_updates_only_edited_rows(admin):
+    make(admin, 'SAFE-3')
+    text = admin.get('/api/v1/export/transactions.csv?year=2031').text
+    status, body = upload(admin, text)
+    assert status == 200 and body['summary']['update'] == 0 and body['summary']['reject'] == 0, body
+    status, body = upload(admin, 'TRANSACTION NUMBER,YEAR,FEE\nSAFE-3,2031,6.000.000\n', False)
+    assert body['preview'][0]['_changes'] == ['fee'], body

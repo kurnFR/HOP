@@ -191,22 +191,30 @@ var SBSCore = (function () {
           seen[key] = true;
           var match = existing.filter(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; })[0];
           if (!action) action = errors.length ? 'reject' : match ? (mode === 'update' ? 'update' : 'skip') : 'insert';
-          var record = stripInternal(r);
+          var record = stripInternal(r), changes = [];
           if (action === 'insert' || action === 'update') {
             // Validate what will be stored: merged with the existing row and limited by the user's role.
             if (action === 'update') record = C.mergeRecord(match, r, mapped.mapping);
             record = C.derive(R.authorizeWrite(user, action === 'update' ? match : null, record));
+            if (action === 'update') {
+              changes = TX_FIELDS.filter(function (f) {
+                var a = match[f], b = record[f];
+                return String(a === null || a === undefined ? '' : a) !== String(b === null || b === undefined ? '' : b);
+              });
+              // An identical row is left alone, so its version and audit trail stay as they are.
+              if (!changes.length && !(r._malformed || []).length) action = 'skip';
+            }
             var found = C.validateImport(record, r._malformed);
-            errors = found.filter(function (e) { return e.severity === 'error'; });
             warnings = found.filter(function (e) { return e.severity !== 'error'; });
+            errors = action === 'skip' ? [] : found.filter(function (e) { return e.severity === 'error'; });
             if (errors.length) action = 'reject';
           }
-          plan.push({ row: r, record: record, match: match, action: action, errors: errors, warnings: warnings });
+          plan.push({ row: r, record: record, changes: changes, match: match, action: action, errors: errors, warnings: warnings });
         });
         var summary = { insert: 0, update: 0, skip: 0, reject: 0, skippedNonData: mapped.rejected.length, unmappedColumns: unmapped };
         plan.forEach(function (p) { summary[p.action]++; });
         var preview = plan.map(function (p) {
-          var o = stripInternal(R.scopeRows(user, [p.record])[0] || p.record); o.source_row = p.row.source_row; o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
+          var o = stripInternal(R.scopeRows(user, [p.record])[0] || p.record); o.source_row = p.row.source_row; o._changes = p.changes; o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
         });
         if (!commit) return { summary: summary, preview: preview, nonData: mapped.rejected };
         var now = store.now(), done = { insert: 0, update: 0 };

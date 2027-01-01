@@ -866,8 +866,9 @@
       '<label class="drop" id="drop">' + ic('import') + '<p><b>Drop CSV' + (S.mode === 'rest' ? ' or Excel (.xlsx)' : '') + ' here</b> or click to browse</p><p class="muted" id="fileName">' + (st && st.file ? h(st.file.name) : 'No file selected') + '</p>' +
       '<input type="file" id="impFile" aria-label="Choose import file" accept=".csv' + (S.mode === 'rest' ? ',.xlsx' : '') + '"></label>' +
       '<div class="form-grid" style="margin-top:12px"><label class="f">Default year (if file has no YEAR column)<input class="inp" type="number" id="impYear" value="' + (st ? st.year : S.filters.year) + '"></label>' +
-      '<label class="f">Existing transaction numbers<select class="inp" id="impMode">' + opts([{ v: 'skip', l: 'Skip (keep existing)' }, { v: 'update', l: 'Update existing' }], st ? st.mode : 'skip') + '</select></label></div>' +
-      '<div class="toolbar" style="margin-top:12px"><button class="btn primary" id="impPreview"' + (st && st.file ? '' : ' disabled') + '>Preview & validate</button><button class="btn" id="impTpl">' + ic('download') + 'CSV template</button><button class="btn" id="impPaste">Paste CSV</button></div>' +
+      '<label class="f">Existing transaction numbers<select class="inp" id="impMode">' + opts([{ v: 'skip', l: 'Skip (keep existing)' }, { v: 'update', l: 'Update existing' }], st ? st.mode : 'update') + '</select></label></div>' +
+      '<div class="toolbar" style="margin-top:12px"><button class="btn primary" id="impPreview"' + (st && st.file ? '' : ' disabled') + '>Preview & validate</button><button class="btn" id="impTpl">' + ic('download') + 'CSV template</button><button class="btn" id="impCurrent">' + ic('download') + 'Download current data</button><button class="btn" id="impPaste">Paste CSV</button></div>' +
+      '<p class="note">To change records, use Download current data, edit the rows, then upload. New transaction numbers are added. Only changed rows are updated, and a blank cell clears that value. Do not let Excel drop leading zeros from transaction numbers (001).</p>' +
       (S.mode !== 'rest' ? '<p class="note">Excel: open the workbook, <b>File › Save As › CSV (UTF-8)</b> for the data sheet, then import the CSV. Year is taken from the YEAR column or the default above.</p>' : '') +
       '</section><section class="card span-7"><div class="card-h"><div><h3>2 · Review</h3><p>Nothing is saved until you commit</p></div></div><div id="impResult">' +
       (st && st.result ? '' : '<div class="empty">Preview results appear here</div>') + '</div></section></div>';
@@ -895,6 +896,12 @@
     $('#impTpl').addEventListener('click', function () {
       download('transactions-import-template.csv', ['NUMBER OF TRANSACTION', 'NUMBER OF SHIPMENT', 'YEAR', 'PERIODE', 'PIC SALES', 'NAMA KAPAL', 'SIZE', 'DF', 'OWNERSHIP COMPANY', 'OWNERSHIP NAME', 'RUTE', 'POL', 'POD',
         'FREIGHT DESCRIPTION', 'FREIGHT RATE', 'CUSTOMER COMPANY', 'CUSTOMER NAME', 'FEE', 'PAYMENT FEE', 'STATUS PROJECT', 'TOTAL BUSINESS', 'PRORATE', 'DEMURRAGE', 'STAY POL', 'STAY POD', 'TOTAL STAY', 'PERFORMANCE SHIPMENT', 'ISSUE', 'KETERANGAN'].join(','));
+    });
+    $('#impCurrent').addEventListener('click', function () {
+      if (!S.rows.length) return toast('There are no records yet. Start with the template.', 'error');
+      var cols = SBSCore.TX_FIELDS.filter(function (k) { return policy().seeFee || (k !== 'fee' && k !== 'payment_fee_status'); })
+        .map(function (k) { return { key: k, label: k.toUpperCase().replace(/_/g, ' ') }; });
+      download('transactions-current.csv', C.toCSV(S.rows, cols));
     });
     $('#impPreview').addEventListener('click', function () { run(false); });
     function invalidatePreview() {
@@ -942,10 +949,11 @@
     function renderResult() {
       var res = S.imp.result, sm = res.summary, box = $('#impResult');
       box.innerHTML = '<div class="stat-row"><div class="stat"><b class="ok-text">' + sm.insert + '</b><span>new</span></div><div class="stat"><b>' + sm.update + '</b><span>update</span></div>' +
-        '<div class="stat"><b class="faint">' + sm.skip + '</b><span>skip (exists)</span></div><div class="stat"><b class="err-text">' + sm.reject + '</b><span>rejected</span></div><div class="stat"><b class="faint">' + sm.skippedNonData + '</b><span>summary/blank rows</span></div></div>' +
+        '<div class="stat"><b class="faint">' + sm.skip + '</b><span>unchanged / skipped</span></div><div class="stat"><b class="err-text">' + sm.reject + '</b><span>rejected</span></div><div class="stat"><b class="faint">' + sm.skippedNonData + '</b><span>summary/blank rows</span></div></div>' +
         '<div class="table-wrap" style="margin-top:12px;max-height:420px"><table class="tbl"><thead><tr><th>Row</th><th>Action</th><th>No</th><th>Period</th><th>Sales</th><th>Status</th><th class="num">Fee</th><th class="num">Total business</th><th>Messages</th></tr></thead><tbody>' +
         res.preview.map(function (r) {
-          var msgs = (r._errors || []).map(function (e) { return '<span class="err-text">' + h(e.field + ': ' + e.message) + '</span>'; })
+          var changed = r._changes && r._changes.length ? ['<span>changes: ' + h(r._changes.join(', ').replace(/_/g, ' ')) + '</span>'] : [];
+          var msgs = changed.concat((r._errors || []).map(function (e) { return '<span class="err-text">' + h(e.field + ': ' + e.message) + '</span>'; }))
             .concat((r._warnings || []).map(function (e) { return '<span class="warn-text">' + h(e.message) + '</span>'; }))
             .concat((r._flags || []).map(function (f) { return '<span class="faint">' + h(f.replace(/_/g, ' ').toLowerCase()) + '</span>'; }));
           return '<tr class="' + (r._action === 'reject' ? 'err-row' : '') + '"><td>' + r.source_row + '</td><td><span class="badge ' + ({ insert: 'done', update: 'ongoing', skip: '', reject: 'cancel' }[r._action]) + '">' + r._action + '</span></td><td>' + h(r.transaction_number) + '</td><td>' + (r.month ? monthName(r.month) : '?') + ' ' + h(r.year) + '</td><td>' + h(r.sales_pic) + '</td><td>' + h(r.project_status) + '</td><td class="num">' + money(r.fee) + '</td><td class="num">' + money(r.total_business) + '</td><td class="wrap">' + msgs.join('<br>') + '</td></tr>';

@@ -39,7 +39,7 @@ test('export then update-import changes nothing', () => {
   const before = snapshot(rows[0]);
   const columns = Core.TX_FIELDS.map(f => ({ key: f, label: f.toUpperCase().replace(/_/g, ' ') }));
   const res = core.importTable(ADMIN, csv(C.toCSV(rows, columns)), 2026, 'update', true);
-  assert.equal(res.summary.update, 1);
+  assert.equal(res.summary.skip, 1); // identical rows are not rewritten
   assert.deepEqual(snapshot(rows[0]), before);
 });
 
@@ -67,4 +67,21 @@ test('Operations cannot import a new DONE row, and previews never show stored fe
   const preview = core.importTable(OPS, csv('TRANSACTION NUMBER,YEAR,VESSEL NAME\nT1,2026,NEW'), 2026, 'update', false).preview;
   assert.equal(preview[0]._action, 'update');
   assert.equal(preview[0].fee, null);
+});
+
+test('current data download: only edited rows update, new numbers insert', () => {
+  const { core, rows } = setup();
+  core.saveTransaction(ADMIN, { ...BASE, transaction_number: 'T2', vessel_size: 1.125 });
+  const columns = Core.TX_FIELDS.map(f => ({ key: f, label: f.toUpperCase().replace(/_/g, ' ') }));
+  const table = csv(C.toCSV(rows, columns));
+  table[1][columns.findIndex(c => c.key === 'fee')] = '6.000.000';
+  const added = [...table[2]]; added[0] = 'T3';
+  const preview = core.importTable(ADMIN, [...table, added], 2026, 'update', false);
+  assert.deepEqual(preview.preview.map(r => r._action), ['update', 'skip', 'insert']);
+  assert.deepEqual(preview.preview[0]._changes, ['fee']);
+  core.importTable(ADMIN, [...table, added], 2026, 'update', true);
+  assert.equal(rows[0].fee, 6000000);
+  assert.equal(rows[1].version, 1);
+  assert.equal(rows[1].vessel_size, 1.125);
+  assert.equal(rows.length, 3);
 });
