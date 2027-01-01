@@ -52,7 +52,10 @@ HEADER_MAP = {
     'TOTAL BUSSINESS': 'total_business', 'TOTAL BUSINESS': 'total_business', 'PRORATE': 'prorate',
     'DEMMURAGE': 'demurrage', 'DEMURRAGE': 'demurrage', 'STAY POL': 'stay_pol', 'STAY POD': 'stay_pod', 'TOTAL STAY': 'total_stay',
     'PERFORMANCE SHIPMENT': 'performance_shipment', 'ISSUE': 'issue', 'KETERANGAN': 'notes', 'NOTES': 'notes', 'INVOICE GROUP': 'invoice_group_id',
+    'INVOICE GROUP ID': 'invoice_group_id', 'DEADWEIGHT DF': 'deadweight_df', 'VESSEL SIZE': 'vessel_size',
+    'PAYMENT FEE STATUS': 'payment_fee_status', 'DEMURRAGE NOTE': 'demurrage_note',
 }
+DECIMAL_FIELDS = ['number_of_shipment', 'stay_pol', 'stay_pod', 'total_stay']
 IMPORT_NUMERIC = ['number_of_shipment', 'vessel_size', 'deadweight_df', 'freight_rate', 'fee', 'total_business', 'demurrage', 'stay_pol',
                   'stay_pod', 'total_stay', 'year']
 
@@ -74,6 +77,16 @@ def num_out(v):
 
 
 def parse_number(v):
+    """Money and size fields: a single dot before exactly three digits is a thousands separator."""
+    if isinstance(v, str):
+        t = re.sub(r'^rp\.?\s*', '', v.strip(), flags=re.I).replace(' ', '')
+        if re.fullmatch(r'-?[1-9]\d{0,2}\.\d{3}', t):
+            return int(t.replace('.', ''))
+    return parse_decimal(v)
+
+
+def parse_decimal(v):
+    """Shipment counts and stay days: a single dot stays a decimal point."""
     if v is None or v == '':
         return None
     if is_num(v):
@@ -161,6 +174,30 @@ def derive(r: dict) -> dict:
         flags.append('PERFORMANCE_RULE_MISMATCH')
     out['_flags'] = flags
     return out
+
+
+def merge_record(existing: dict, changes: dict, present) -> dict:
+    """Apply only the fields in `present` on top of a stored record (mirror of mergeRecord in calculations.js)."""
+    out = {k: v for k, v in existing.items() if not k.startswith('_')}
+    has = {f for f in present if f and f != 'source_no'}
+    for f in has:
+        out[f] = changes.get(f)
+    if 'demurrage' in has and (changes.get('demurrage_note') or 'demurrage_note' not in has):
+        out['demurrage_note'] = changes.get('demurrage_note') or ''
+    old_stay = (existing.get('stay_pol') or 0) + (existing.get('stay_pod') or 0)
+    if has & {'stay_pol', 'stay_pod'} and 'total_stay' not in has and existing.get('total_stay') == old_stay:
+        out['total_stay'] = None
+        if 'performance_shipment' not in has and existing.get('performance_shipment') == classify_performance(existing.get('total_stay')):
+            out['performance_shipment'] = ''
+    return out
+
+
+def validate_import(record: dict, malformed) -> list[dict]:
+    found = validate(record)
+    for f in malformed or []:
+        if not any(e['field'] == f and e['severity'] == 'error' for e in found):
+            found.append({'field': f, 'message': 'Must be numeric', 'severity': 'error'})
+    return found
 
 
 def validate(r: dict) -> list[dict]:
@@ -336,6 +373,9 @@ def map_import_rows(table, default_year=None):
             if not f:
                 continue
             v = src[c] if c < len(src) else None
+            # Undo the formula-injection guard that our own CSV export adds.
+            if isinstance(v, str) and re.match(r"'[=+\-@\t\r\n]", v):
+                v = v[1:]
             if f == 'month':
                 r['month'] = parse_month(v)
             elif f == 'transaction_number':
@@ -348,7 +388,7 @@ def map_import_rows(table, default_year=None):
                     dem_note = normalize_text(v)
                 r[f] = dn
             elif f in IMPORT_NUMERIC:
-                r[f] = parse_number(v)
+                r[f] = (parse_decimal if f in DECIMAL_FIELDS else parse_number)(v)
                 if r[f] is None and normalize_text(v):
                     malformed.append(f)
             else:
@@ -367,6 +407,7 @@ def map_import_rows(table, default_year=None):
         r['project_status'] = normalize_status(r.get('project_status'))
         r['payment_fee_status'] = normalize_key(r.get('payment_fee_status'))
         d = derive(r)
+        d['_malformed'] = malformed
         d['_errors'] = validate(d)
         for field in malformed:
             if not any(e['field'] == field and e['severity'] == 'error' for e in d['_errors']):
@@ -381,7 +422,7 @@ def clean_input(inp: dict) -> dict:
     for f in TX_FIELDS:
         v = inp.get(f)
         if f in NUMERIC:
-            r[f] = None if v in ('', None) else (num_out(v) if is_num(v) else parse_number(v))
+            r[f] = None if v in ('', None) else (num_out(v) if is_num(v) else (parse_decimal if f in DECIMAL_FIELDS else parse_number)(v))
         else:
             r[f] = normalize_text(v)
         if f in UPPER and r[f]:

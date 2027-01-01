@@ -1,6 +1,18 @@
 # Changelog
 All notable changes to both editions and the shared business rules.
 
+## Unreleased
+
+### Fixed
+- Transaction form: suggestions from existing values, Enter moves to the next field, "Save & add another", and Edit/Delete buttons in the table.
+- Import page: "Download current data", a list of changed fields per row, and identical rows are no longer rewritten.
+- Money values such as `750.000` were read as 750.
+- "Update existing" and partial API updates erased or replaced fields that were not supplied.
+- Exported CSV columns were not all recognised on re-import.
+- Semicolon-separated CSV files were not read.
+- Operations could import a new DONE row without a fee (Professional Edition).
+- The Team ZIP was out of date.
+
 ## Google hardening (2026-12-22)
 
 - Added early claim rejection, transient error handling and request validation in the Google API and UI proxy. Added owner diagnostics in the multi-user and private builds.

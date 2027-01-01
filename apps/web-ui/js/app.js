@@ -629,18 +629,20 @@
     var pages = Math.max(1, Math.ceil(rows.length / S.tx.size)); S.tx.page = Math.min(S.tx.page, pages);
     var slice = rows.slice((S.tx.page - 1) * S.tx.size, S.tx.page * S.tx.size);
     var done = C.doneRows(rows);
+    var actions = p.edit !== 'NONE' || p.remove;
     v.innerHTML = '<div class="toolbar"><input class="inp" type="search" id="txSearch" placeholder="Search vessel, company, route, issue…" value="' + h(S.tx.search) + '" aria-label="Search transactions">' +
       (p.create ? '<button class="btn primary" id="txAdd">' + ic('plus') + 'Add transaction</button>' : '') +
       (p.exportData ? '<button class="btn" id="txExport">' + ic('download') + 'Export CSV</button>' : '') +
       '<span class="muted">' + rows.length + ' rows · ' + num(C.invoiceEquivalents(rows)) + ' invoice eq. · DONE business ' + short(C.sum(done, 'total_business')) + (p.seeFee ? ' · DONE fee ' + short(C.sum(done, 'fee')) : '') + '</span></div>' +
       '<div class="card" style="padding:0"><div class="table-wrap"><table class="tbl" id="txTbl"><thead><tr>' + cols.map(function (c) {
         return '<th data-sort="' + c.key + '" class="' + (c.num ? 'num ' : '') + (S.tx.sort === c.key ? 'sorted' + (S.tx.dir > 0 ? ' asc' : '') : '') + '" scope="col" tabindex="0">' + h(c.label) + '</th>';
-      }).join('') + '</tr></thead><tbody>' + slice.map(function (r, i) {
+      }).join('') + (actions ? '<th scope="col">Actions</th>' : '') + '</tr></thead><tbody>' + slice.map(function (r, i) {
         return '<tr class="clickable" data-id="' + h(r.id) + '" tabindex="0" style="animation-delay:' + Math.min(i * 15, 300) + 'ms">' + cols.map(function (c) {
           var val = c.f ? c.f(r) : r[c.key];
           return '<td class="' + (c.num ? 'num' : '') + '">' + (c.html ? val : h(val === null || val === undefined || val === '' ? '—' : val)) + '</td>';
-        }).join('') + '</tr>';
-      }).join('') + (slice.length ? '' : '<tr><td colspan="' + cols.length + '" class="empty">No transactions match the filters</td></tr>') + '</tbody></table></div></div>' +
+        }).join('') + (actions ? '<td style="white-space:nowrap">' + (p.edit !== 'NONE' ? '<button class="btn sm" data-edit>Edit</button> ' : '') +
+          (p.remove ? '<button class="btn sm danger" data-del>Delete</button>' : '') + '</td>' : '') + '</tr>';
+      }).join('') + (slice.length ? '' : '<tr><td colspan="' + (cols.length + (actions ? 1 : 0)) + '" class="empty">No transactions match the filters</td></tr>') + '</tbody></table></div></div>' +
       '<div class="pager"><span>Page ' + S.tx.page + ' of ' + pages + '</span><span><select class="inp" id="txSize" style="width:auto;display:inline-block">' + opts([10, 25, 50, 100], S.tx.size) + '</select> ' +
       '<button class="btn sm" id="txPrev"' + (S.tx.page <= 1 ? ' disabled' : '') + '>‹ Prev</button> <button class="btn sm" id="txNext"' + (S.tx.page >= pages ? ' disabled' : '') + '>Next ›</button></span></div>';
     var sTimer;
@@ -650,8 +652,12 @@
       th.addEventListener('click', sort); th.addEventListener('keydown', function (e) { if (e.key === 'Enter') sort(); });
     });
     $$('tr[data-id]', v).forEach(function (tr) {
-      tr.addEventListener('click', function () { openTx(tr.getAttribute('data-id')); });
-      tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') openTx(tr.getAttribute('data-id')); });
+      tr.addEventListener('click', function (e) {
+        var id = tr.getAttribute('data-id');
+        if (e.target.closest('[data-del]')) return deleteTx(S.rows.filter(function (x) { return x.id === id; })[0]);
+        openTx(id);
+      });
+      tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target === tr) { e.preventDefault(); openTx(tr.getAttribute('data-id')); } });
     });
     $('#txSize').addEventListener('change', function () { S.tx.size = Number(this.value); S.tx.page = 1; viewTransactions(v); });
     $('#txPrev').addEventListener('click', function () { S.tx.page--; viewTransactions(v); });
@@ -680,12 +686,79 @@
     if (existing && p.edit === 'OPERATIONAL') return (p.operationalFields || []).indexOf(f) >= 0;
     return true;
   }
-  function openTx(id) {
+  var SUGGEST_FIELDS = ['invoice_group_id', 'sales_pic', 'vessel_name', 'route', 'pol', 'pod', 'ownership_company', 'ownership_name',
+    'customer_company', 'customer_name', 'freight_description', 'prorate', 'demurrage_note'];
+
+  /** Enter moves to the next field. On suggest fields it first takes the highlighted existing value. */
+  function entryAssist(form) {
+    var box = null, input = null, items = [], active = 0;
+    function close() {
+      if (box) box.remove();
+      if (input) { input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+      box = null; items = [];
+    }
+    function values(name) { return S.rows.map(function (r) { return r[name]; }); }
+    function highlight() {
+      $$('[role="option"]', box).forEach(function (o, i) { o.setAttribute('aria-selected', String(i === active)); });
+      input.setAttribute('aria-activedescendant', 'acOpt' + active);
+    }
+    function open(el) {
+      close(); input = el;
+      items = C.suggest(values(el.name), el.value);
+      if (!items.length || (items.length === 1 && items[0] === el.value)) { items = []; return; }
+      active = 0;
+      box = document.createElement('div'); box.className = 'ac'; box.id = 'acList'; box.setAttribute('role', 'listbox');
+      box.innerHTML = items.map(function (t, i) { return '<div role="option" id="acOpt' + i + '" data-i="' + i + '">' + h(t) + '</div>'; }).join('') +
+        '<small>Enter: use · Tab: keep what you typed</small>';
+      box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      box.addEventListener('click', function (e) {
+        e.preventDefault();
+        var o = e.target.closest('[data-i]'); if (o) { pick(Number(o.getAttribute('data-i'))); next(input); }
+      });
+      el.parentNode.appendChild(box);
+      el.setAttribute('aria-expanded', 'true'); highlight();
+    }
+    function pick(i) { input.value = items[i]; close(); }
+    function next(el) {
+      var all = $$('input[name], select[name], textarea[name]', form).filter(function (x) { return !x.disabled; });
+      var target = all[all.indexOf(el) + 1] || $('#txSave');
+      if (target) target.focus();
+    }
+    $$('input[name]', form).forEach(function (el) {
+      if (SUGGEST_FIELDS.indexOf(el.name) < 0) return;
+      el.setAttribute('role', 'combobox'); el.setAttribute('aria-autocomplete', 'list'); el.setAttribute('aria-expanded', 'false');
+    });
+    form.addEventListener('input', function (e) { if (e.target.getAttribute('role') === 'combobox') open(e.target); });
+    form.addEventListener('focusout', function (e) {
+      if (e.target !== input) return;
+      // Same text in different capitals: keep one spelling.
+      var same = C.suggest(values(input.name), input.value, 1)[0];
+      if (same && C.normalizeKey(same) === C.normalizeKey(input.value)) input.value = same;
+      close();
+    });
+    form.addEventListener('keydown', function (e) {
+      var el = e.target, isOpen = box && el === input;
+      if (isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; highlight();
+      } else if (isOpen && e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); close();
+      } else if (e.key === 'Enter' && el.tagName !== 'TEXTAREA' && !e.isComposing) {
+        e.preventDefault(); if (isOpen) pick(active); next(el);
+      }
+    });
+  }
+
+  function deleteTx(r) {
+    if (!confirm('Delete transaction ' + r.transaction_number + '? It will be removed from all dashboards (soft delete, kept in audit log).')) return;
+    A.deleteTransaction(r.id, r.version).then(function () { S.rows = S.rows.filter(function (x) { return x.id !== r.id; }); closeModal(); toast('Deleted', 'ok'); renderPage(); })
+      .catch(function (e) { toast(errMsg(e), 'error'); });
+  }
+
+  function openTx(id, preset) {
     var r = id ? S.rows.filter(function (x) { return x.id === id; })[0] : null;
     if (id && !r) return toast('Transaction not found', 'error');
     var p = policy(), editableAny = r ? p.edit !== 'NONE' : p.create;
-    var base = r || { year: S.filters.year, month: S.filters.monthTo, number_of_shipment: 1, project_status: 'ON GOING', sales_pic: p.scope === 'OWN' ? S.me.sales_pic : '', payment_fee_status: 'NO' };
-    var dl = {};
+    var base = r || preset || { year: S.filters.year, month: S.filters.monthTo, number_of_shipment: 1, project_status: 'ON GOING', sales_pic: p.scope === 'OWN' ? S.me.sales_pic : '', payment_fee_status: 'NO' };
     var body = FORM.map(function (sec) {
       return '<div class="form-sec">' + sec[0] + '</div>' + sec[1].map(function (fd) {
         var f = fd[0], type = fd[2], val = base[f] === null || base[f] === undefined ? '' : base[f], ro = !fieldEditable(f, r) ? ' disabled' : '', input;
@@ -693,19 +766,17 @@
         if (type === 'month') input = '<select class="inp" name="month"' + ro + '>' + opts(C.MONTHS.map(function (m, i) { return { v: i + 1, l: m }; }), val) + '</select>';
         else if (type.indexOf('select:') === 0) input = '<select class="inp" name="' + f + '"' + ro + '>' + opts(type.slice(7).split(',').map(function (x) { return { v: x, l: x || '—' }; }), val) + '</select>';
         else if (type === 'textarea') input = '<textarea class="inp" name="' + f + '" rows="2"' + ro + '>' + h(val) + '</textarea>';
-        else if (type.indexOf('list:') === 0) { var src = type.slice(5); dl[src] = 1; input = '<input class="inp" name="' + f + '" list="dl-' + src + '" value="' + h(val) + '"' + ro + ' autocomplete="off">'; }
-        else input = '<input class="inp" name="' + f + '" type="' + (type === 'number' ? 'number' : 'text') + '"' + (type === 'number' ? ' step="any"' : '') + ' value="' + h(val) + '"' + ro + '>';
+                else input = '<input class="inp" name="' + f + '" type="' + (type === 'number' ? 'number' : 'text') + '"' + (type === 'number' ? ' step="any"' : '') + ' value="' + h(val) + '"' + ro + ' autocomplete="off">';
         return '<label class="f' + (type === 'textarea' ? '" style="grid-column:1/-1' : '') + '">' + h(fd[1]) + input + (fd[3] ? '<span class="calc-note">' + h(fd[3]) + '</span>' : '') + '<span class="ferr" data-err="' + f + '"></span></label>';
       }).join('');
     }).join('');
-    var lists = Object.keys(dl).map(function (k) { return '<datalist id="dl-' + k + '">' + distinct(k).map(function (x) { return '<option value="' + h(x) + '">'; }).join('') + '</datalist>'; }).join('');
     var meta = r ? '<p class="faint" style="margin:0 0 10px">Version ' + r.version + ' · last updated ' + h(r.updated_at ? new Date(r.updated_at).toLocaleString() : '—') + ' by ' + h(r.updated_by || '—') + '</p>' : '';
     var flags = r ? C.derive(r)._flags.filter(function (f) { return /MISMATCH/.test(f); }) : [];
     modal((r ? 'Transaction ' + h(r.transaction_number) : 'New transaction'),
       meta + (flags.length ? '<div class="note warn-text" style="margin-bottom:10px">' + ic('alert') + ' ' + flags.map(function (f) { return f.replace(/_/g, ' ').toLowerCase(); }).join(', ') + '</div>' : '') +
       (!editableAny ? '<div class="note" style="margin-bottom:10px">Read-only for your role.</div>' : '') +
-      '<form id="txForm" class="form-grid" novalidate>' + body + '</form>' + lists,
-      (r && p.remove ? '<button class="btn danger" id="txDel">Delete</button><span style="flex:1"></span>' : '') + '<button class="btn" data-close>Close</button>' + (editableAny ? '<button class="btn primary" id="txSave">' + ic('save') + 'Save</button>' : ''),
+      '<form id="txForm" class="form-grid" novalidate>' + body + '</form>',
+      (r && p.remove ? '<button class="btn danger" id="txDel">Delete</button><span style="flex:1"></span>' : '') + '<button class="btn" data-close>Close</button>' + (!r && p.create ? '<button class="btn" id="txSaveNew">Save &amp; add another</button>' : '') + (editableAny ? '<button class="btn primary" id="txSave">' + ic('save') + 'Save</button>' : ''),
       function (m) {
         var form = $('#txForm', m);
         form.addEventListener('input', function (e) {
@@ -716,8 +787,9 @@
             var perf = C.classifyPerformance(ts); if (perf && fieldEditable('performance_shipment', r)) form.elements.performance_shipment.value = perf;
           }
         });
-        var save = $('#txSave', m);
-        if (save) save.addEventListener('click', function () {
+        entryAssist(form);
+        var save = $('#txSave', m), again = $('#txSaveNew', m);
+        function submit(addAnother) {
           var data = r ? JSON.parse(JSON.stringify(r)) : {};
           $$('[name]', form).forEach(function (el) {
             if (el.disabled) return;
@@ -732,18 +804,17 @@
             errs.forEach(function (e) { var s = $('[data-err="' + e.field + '"]', form); if (s) s.textContent = e.message; if (form.elements[e.field]) form.elements[e.field].classList.add('err'); });
             return toast('Please fix the highlighted fields', 'error');
           }
-          save.disabled = true; save.textContent = 'Saving…';
+          save.disabled = true; save.textContent = 'Saving…'; if (again) again.disabled = true;
           A.saveTransaction(data).then(function (saved) {
             if (r) S.rows = S.rows.map(function (x) { return x.id === saved.id ? saved : x; }); else S.rows.push(saved);
             closeModal(); toast('Transaction ' + saved.transaction_number + ' saved', 'ok'); renderPage();
-          }).catch(function (e) { save.disabled = false; save.innerHTML = ic('save') + 'Save'; toast(errMsg(e), 'error'); });
-        });
+            if (addAnother) openTx(null, { year: saved.year, month: saved.month, sales_pic: saved.sales_pic, number_of_shipment: 1, project_status: 'ON GOING', payment_fee_status: 'NO' });
+          }).catch(function (e) { save.disabled = false; save.innerHTML = ic('save') + 'Save'; if (again) again.disabled = false; toast(errMsg(e), 'error'); });
+        }
+        if (save) save.addEventListener('click', function () { submit(false); });
+        if (again) again.addEventListener('click', function () { submit(true); });
         var del = $('#txDel', m);
-        if (del) del.addEventListener('click', function () {
-          if (!confirm('Delete transaction ' + r.transaction_number + '? It will be removed from all dashboards (soft delete, kept in audit log).')) return;
-          A.deleteTransaction(r.id, r.version).then(function () { S.rows = S.rows.filter(function (x) { return x.id !== r.id; }); closeModal(); toast('Deleted', 'ok'); renderPage(); })
-            .catch(function (e) { toast(errMsg(e), 'error'); });
-        });
+        if (del) del.addEventListener('click', function () { deleteTx(r); });
       });
   }
 
@@ -864,8 +935,9 @@
       '<label class="drop" id="drop">' + ic('import') + '<p><b>Drop CSV' + (S.mode === 'rest' ? ' or Excel (.xlsx)' : '') + ' here</b> or click to browse</p><p class="muted" id="fileName">' + (st && st.file ? h(st.file.name) : 'No file selected') + '</p>' +
       '<input type="file" id="impFile" aria-label="Choose import file" accept=".csv' + (S.mode === 'rest' ? ',.xlsx' : '') + '"></label>' +
       '<div class="form-grid" style="margin-top:12px"><label class="f">Default year (if file has no YEAR column)<input class="inp" type="number" id="impYear" value="' + (st ? st.year : S.filters.year) + '"></label>' +
-      '<label class="f">Existing transaction numbers<select class="inp" id="impMode">' + opts([{ v: 'skip', l: 'Skip (keep existing)' }, { v: 'update', l: 'Update existing' }], st ? st.mode : 'skip') + '</select></label></div>' +
-      '<div class="toolbar" style="margin-top:12px"><button class="btn primary" id="impPreview"' + (st && st.file ? '' : ' disabled') + '>Preview & validate</button><button class="btn" id="impTpl">' + ic('download') + 'CSV template</button><button class="btn" id="impPaste">Paste CSV</button></div>' +
+      '<label class="f">Existing transaction numbers<select class="inp" id="impMode">' + opts([{ v: 'skip', l: 'Skip (keep existing)' }, { v: 'update', l: 'Update existing' }], st ? st.mode : 'update') + '</select></label></div>' +
+      '<div class="toolbar" style="margin-top:12px"><button class="btn primary" id="impPreview"' + (st && st.file ? '' : ' disabled') + '>Preview & validate</button><button class="btn" id="impTpl">' + ic('download') + 'CSV template</button><button class="btn" id="impCurrent">' + ic('download') + 'Download current data</button><button class="btn" id="impPaste">Paste CSV</button></div>' +
+      '<p class="note">To change records, use Download current data, edit the rows, then upload. New transaction numbers are added. Only changed rows are updated, and a blank cell clears that value. Do not let Excel drop leading zeros from transaction numbers (001).</p>' +
       (S.mode !== 'rest' ? '<p class="note">Excel: open the workbook, <b>File › Save As › CSV (UTF-8)</b> for the data sheet, then import the CSV. Year is taken from the YEAR column or the default above.</p>' : '') +
       '</section><section class="card span-7"><div class="card-h"><div><h3>2 · Review</h3><p>Nothing is saved until you commit</p></div></div><div id="impResult">' +
       (st && st.result ? '' : '<div class="empty">Preview results appear here</div>') + '</div></section></div>';
@@ -893,6 +965,12 @@
     $('#impTpl').addEventListener('click', function () {
       download('transactions-import-template.csv', ['NUMBER OF TRANSACTION', 'NUMBER OF SHIPMENT', 'YEAR', 'PERIODE', 'PIC SALES', 'NAMA KAPAL', 'SIZE', 'DF', 'OWNERSHIP COMPANY', 'OWNERSHIP NAME', 'RUTE', 'POL', 'POD',
         'FREIGHT DESCRIPTION', 'FREIGHT RATE', 'CUSTOMER COMPANY', 'CUSTOMER NAME', 'FEE', 'PAYMENT FEE', 'STATUS PROJECT', 'TOTAL BUSINESS', 'PRORATE', 'DEMURRAGE', 'STAY POL', 'STAY POD', 'TOTAL STAY', 'PERFORMANCE SHIPMENT', 'ISSUE', 'KETERANGAN'].join(','));
+    });
+    $('#impCurrent').addEventListener('click', function () {
+      if (!S.rows.length) return toast('There are no records yet. Start with the template.', 'error');
+      var cols = SBSCore.TX_FIELDS.filter(function (k) { return policy().seeFee || (k !== 'fee' && k !== 'payment_fee_status'); })
+        .map(function (k) { return { key: k, label: k.toUpperCase().replace(/_/g, ' ') }; });
+      download('transactions-current.csv', C.toCSV(S.rows, cols));
     });
     $('#impPreview').addEventListener('click', function () { run(false); });
     function invalidatePreview() {
@@ -940,10 +1018,11 @@
     function renderResult() {
       var res = S.imp.result, sm = res.summary, box = $('#impResult');
       box.innerHTML = '<div class="stat-row"><div class="stat"><b class="ok-text">' + sm.insert + '</b><span>new</span></div><div class="stat"><b>' + sm.update + '</b><span>update</span></div>' +
-        '<div class="stat"><b class="faint">' + sm.skip + '</b><span>skip (exists)</span></div><div class="stat"><b class="err-text">' + sm.reject + '</b><span>rejected</span></div><div class="stat"><b class="faint">' + sm.skippedNonData + '</b><span>summary/blank rows</span></div></div>' +
+        '<div class="stat"><b class="faint">' + sm.skip + '</b><span>unchanged / skipped</span></div><div class="stat"><b class="err-text">' + sm.reject + '</b><span>rejected</span></div><div class="stat"><b class="faint">' + sm.skippedNonData + '</b><span>summary/blank rows</span></div></div>' +
         '<div class="table-wrap" style="margin-top:12px;max-height:420px"><table class="tbl"><thead><tr><th>Row</th><th>Action</th><th>No</th><th>Period</th><th>Sales</th><th>Status</th><th class="num">Fee</th><th class="num">Total business</th><th>Messages</th></tr></thead><tbody>' +
         res.preview.map(function (r) {
-          var msgs = (r._errors || []).map(function (e) { return '<span class="err-text">' + h(e.field + ': ' + e.message) + '</span>'; })
+          var changed = r._changes && r._changes.length ? ['<span>changes: ' + h(r._changes.join(', ').replace(/_/g, ' ')) + '</span>'] : [];
+          var msgs = changed.concat((r._errors || []).map(function (e) { return '<span class="err-text">' + h(e.field + ': ' + e.message) + '</span>'; }))
             .concat((r._warnings || []).map(function (e) { return '<span class="warn-text">' + h(e.message) + '</span>'; }))
             .concat((r._flags || []).map(function (f) { return '<span class="faint">' + h(f.replace(/_/g, ' ').toLowerCase()) + '</span>'; }));
           return '<tr class="' + (r._action === 'reject' ? 'err-row' : '') + '"><td>' + r.source_row + '</td><td><span class="badge ' + ({ insert: 'done', update: 'ongoing', skip: '', reject: 'cancel' }[r._action]) + '">' + r._action + '</span></td><td>' + h(r.transaction_number) + '</td><td>' + (r.month ? monthName(r.month) : '?') + ' ' + h(r.year) + '</td><td>' + h(r.sales_pic) + '</td><td>' + h(r.project_status) + '</td><td class="num">' + money(r.fee) + '</td><td class="num">' + money(r.total_business) + '</td><td class="wrap">' + msgs.join('<br>') + '</td></tr>';

@@ -112,6 +112,8 @@ class Service:
                 existing = s.one('SELECT * FROM transactions WHERE id = ? AND deleted = 0', (inp['id'],))
                 if not existing or not R.can_see_row(user, existing):
                     raise ApiError(404, 'NOT_FOUND', 'Transaction not found')
+            if existing:  # fields left out of an update keep their stored values
+                inp = {**inp, **C.merge_record(existing, inp, [f for f in C.TX_FIELDS if f in inp]), 'version': inp.get('version')}
             incoming = C.clean_input(inp)
             try:
                 incoming = R.authorize_write(user, existing, incoming)
@@ -214,12 +216,15 @@ class Service:
         if len(table) > 5001:
             raise ApiError(422, 'VALIDATION', 'Import limited to 5000 rows per file')
         mapped = C.map_import_rows(table, default_year)
+        if 'transaction_number' not in mapped['mapping']:
+            raise ApiError(422, 'VALIDATION', 'Missing transaction number column. Check the header row.')
         with self.db.session(write=commit) as s:
             existing = {f"{C.normalize_key(r['transaction_number'])}|{r['year']}": r for r in self._rows(s)}
             seen, plan = set(), []
             for r in mapped['rows']:
                 key = f"{C.normalize_key(r['transaction_number'])}|{r['year']}"
-                errors = [e for e in r['_errors'] if e['severity'] == 'error']
+                # An update is judged on the merged record below, not on the file's partial row.
+                errors = [] if mode == 'update' and key in existing else [e for e in r['_errors'] if e['severity'] == 'error']
                 warnings = [e for e in r['_errors'] if e['severity'] != 'error']
                 action = None
                 if key in seen:
@@ -229,21 +234,38 @@ class Service:
                 match = existing.get(key)
                 if not action:
                     action = 'reject' if errors else ('update' if mode == 'update' else 'skip') if match else 'insert'
-                plan.append((r, match, action, errors, warnings))
+                record = {k: v for k, v in r.items() if not k.startswith('_')}
+                changes = []
+                if action in ('insert', 'update'):
+                    # Validate what will be stored: merged with the existing row and limited by the user's role.
+                    if action == 'update':
+                        record = C.merge_record(match, r, mapped['mapping'])
+                    record = C.derive(R.authorize_write(user, match if action == 'update' else None, record))
+                    if action == 'update':
+                        changes = [f for f in C.TX_FIELDS if str('' if match.get(f) is None else C.num_out(match[f]) if C.is_num(match[f]) else match[f])
+                                   != str('' if record.get(f) is None else C.num_out(record[f]) if C.is_num(record[f]) else record[f])]
+                        if not changes and not r['_malformed']:
+                            action = 'skip'  # identical row: keep its version and audit trail
+                    found = C.validate_import(record, r['_malformed'])
+                    errors = [] if action == 'skip' else [e for e in found if e['severity'] == 'error']
+                    warnings = [e for e in found if e['severity'] != 'error']
+                    if errors:
+                        action = 'reject'
+                plan.append((r, match, action, errors, warnings, record, changes))
             summary = {'insert': 0, 'update': 0, 'skip': 0, 'reject': 0, 'skippedNonData': len(mapped['rejected']),
                        'unmappedColumns': sum(1 for m in mapped['mapping'] if not m)}
             for x in plan:
                 summary[x[2]] += 1
             if not commit:
-                preview = [{**{k: v for k, v in r.items() if not k.startswith('_')}, '_action': a, '_errors': e, '_warnings': w, '_flags': r['_flags']}
-                           for r, m, a, e, w in plan]
+                preview = [{**{k: v for k, v in R.mask_row(user, rec).items() if not k.startswith('_')}, 'source_row': r['source_row'],
+                            '_action': a, '_errors': e, '_warnings': w, '_flags': r['_flags'], '_changes': ch}
+                           for r, m, a, e, w, rec, ch in plan]
                 return {'summary': summary, 'preview': preview, 'nonData': mapped['rejected']}
             now, done = now_iso(), {'insert': 0, 'update': 0}
-            for r, match, action, _, _ in plan:
+            for r, match, action, _, _, record, _ in plan:
                 if action not in ('insert', 'update'):
                     continue
-                rec = {k: v for k, v in r.items() if not k.startswith('_') and k in TX_COLUMNS}
-                rec = R.authorize_write(user, match, rec)
+                rec = {k: v for k, v in record.items() if k in TX_COLUMNS}
                 rec.update(updated_at=now, updated_by=user['email'], deleted=False)
                 if action == 'update':
                     rec.update(id=match['id'], version=int(match['version']) + 1, created_at=match['created_at'], created_by=match['created_by'])

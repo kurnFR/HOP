@@ -115,7 +115,7 @@ def test_reimport_update_mode_and_xlsx(admin):
     r = admin.post('/api/v1/import/transactions', files={'file': ('wb.xlsx', buf.getvalue())}, data={'mode': 'update', 'commit': 'false'}, headers=H)
     assert r.status_code == 200, r.text
     s = r.json()['summary']
-    assert s['update'] == 5 and s['insert'] == 1 and s['skippedNonData'] == 1  # 004 was soft-deleted -> new insert; year from sheet name
+    assert s['update'] == 2 and s['skip'] == 3 and s['insert'] == 1 and s['skippedNonData'] == 1  # 004 was soft-deleted -> new insert; year from sheet name
 
 
 def test_targets_validation(admin):

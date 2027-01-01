@@ -8,6 +8,12 @@ Both engines must pass the hand-calculated golden fixtures in `shared/fixtures/`
 
 Use a whole year from 2000 through 2100 and a month from 1 through 12 or a supported month name. Only an absent or blank year inherits the default year. Reject a row if a supplied numeric field cannot be parsed. The demurrage column also accepts a text note such as CQD. A changed import year or duplicate policy invalidates the preview. Both engines check the same examples in `expected_results.json`.
 
+### Update imports and number format
+
+- "Update existing" changes only the columns present in the file. A blank cell in a present column clears that value. The merged record is validated, with the user's role limits applied.
+- In money and size fields, one dot before exactly three digits is a thousands separator (`750.000` = 750000). Shipment counts and stay days keep the dot as a decimal point.
+- CSV files may be separated by commas or semicolons. A file without a transaction number column is refused.
+
 ## Realization and achievement
 
 | # | Rule | Status |

@@ -241,7 +241,9 @@ def read_table(filename: str, content: bytes):
         return table, int(m.group(1)) if m else None
     if name.endswith('.csv') or name.endswith('.txt'):
         text = content.decode('utf-8-sig', errors='replace')
-        return [row for row in csv.reader(io.StringIO(text)) if any(str(c).strip() for c in row)], None
+        header = re.sub(r'"[^"]*"', '', (text.splitlines() or [''])[0])
+        delimiter = ';' if header.count(';') > header.count(',') else ','
+        return [row for row in csv.reader(io.StringIO(text), delimiter=delimiter) if any(str(c).strip() for c in row)], None
     raise ApiError(415, 'BAD_REQUEST', 'Upload a .csv or .xlsx file')
 
 
@@ -287,6 +289,7 @@ def export_csv(year: int | None = None, user=Depends(current_user)):
     w = csv.writer(buf)
     w.writerow([f.upper().replace('_', ' ') for f in fields])
     for r in rows:
+        r = {k: f'{v}0' if isinstance(v, float) and re.fullmatch(r'-?[1-9]\d{0,2}\.\d{3}', str(v)) else v for k, v in r.items()}
         w.writerow([("'" + str(v)) if isinstance(v, str) and v.startswith(('=', '+', '-', '@', '\t', '\r', '\n')) else ('' if v is None else v) for v in (r.get(f) for f in fields)])
     return PlainTextResponse('\ufeff' + buf.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="transactions.csv"'})
 

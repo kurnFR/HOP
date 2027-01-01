@@ -416,3 +416,9 @@ body.playing .play-bar { opacity: 1; }
 .chk { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; } .chk input { margin-top: 3px; accent-color: #22d3ee; }
 .pp-f { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 760px) { .play-pill { max-width: 100%; order: 10; flex-basis: 100%; } .window-bar .faint { margin-left: 0; } label.f.inline { min-width: 0; width: 100%; } }
+
+label.f { position: relative; }
+.ac { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; margin-top: 4px; padding: 4px; border-radius: 10px; background: var(--panel-solid); border: 1px solid var(--cyan); box-shadow: 0 12px 30px rgba(0,0,0,.35); max-height: 240px; overflow-y: auto; }
+.ac [role="option"] { padding: 7px 9px; border-radius: 7px; cursor: pointer; color: var(--text); }
+.ac [role="option"][aria-selected="true"], .ac [role="option"]:hover { background: var(--panel-2); font-weight: 700; }
+.ac small { display: block; padding: 4px 9px; color: var(--muted); }

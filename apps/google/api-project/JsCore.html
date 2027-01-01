@@ -30,7 +30,7 @@ var SBSCore = (function () {
     var r = {};
     TX_FIELDS.forEach(function (f) {
       var v = input[f];
-      if (NUMERIC.indexOf(f) >= 0) r[f] = (v === '' || v === undefined || v === null) ? null : (C.isNum(v) ? v : C.parseNumber(v));
+      if (NUMERIC.indexOf(f) >= 0) r[f] = (v === '' || v === undefined || v === null) ? null : (C.isNum(v) ? v : (['number_of_shipment', 'stay_pol', 'stay_pod', 'total_stay'].indexOf(f) >= 0 ? C.parseDecimal(v) : C.parseNumber(v)));
       else r[f] = C.normalizeText(v);
       if (UPPER.indexOf(f) >= 0 && r[f]) r[f] = C.normalizeKey(r[f]);
     });
@@ -75,8 +75,11 @@ var SBSCore = (function () {
         if (input.id && !existing) fail('NOT_FOUND', 'Transaction not found');
         var visible = existing ? R.scopeRows(user, [existing]).length > 0 : true;
         if (!visible) fail('NOT_FOUND', 'Transaction not found');
-        var incoming = clean(input);
-        incoming.version = input.version;
+        var version = input.version;
+        // Fields left out of an update keep their stored values.
+        var full = existing ? C.mergeRecord(existing, input, Object.keys(input).filter(function (k) { return TX_FIELDS.indexOf(k) >= 0; })) : input;
+        var incoming = clean(full);
+        incoming.version = version;
         incoming = R.authorizeWrite(user, existing, incoming);
         if (existing && Number(input.version) !== Number(existing.version)) {
           fail('CONFLICT', 'This transaction was changed by ' + existing.updated_by + ' at ' + existing.updated_at + '. Reload and try again.');
@@ -169,6 +172,7 @@ var SBSCore = (function () {
       if (!table || table.length < 2) fail('VALIDATION', 'The file has no data rows');
       if (table.length > 5001) fail('VALIDATION', 'Import limited to 5000 rows per file');
       var mapped = C.mapImportRows(table, defaultYear);
+      if (mapped.mapping.indexOf('transaction_number') < 0) fail('VALIDATION', 'Missing transaction number column. Check the header row.');
       var unmapped = mapped.mapping.filter(function (m) { return !m; }).length;
       // Re-read the matching rows inside the write lock, including their versions.
       return commit ? store.withLock(applyImport) : applyImport();
@@ -178,26 +182,46 @@ var SBSCore = (function () {
         var seen = {}, plan = [];
         mapped.rows.forEach(function (r) {
           var key = C.normalizeKey(r.transaction_number) + '|' + r.year;
-          var errors = (r._errors || []).filter(function (e) { return e.severity === 'error'; });
+          // An update is judged on the merged record below, not on the file's partial row.
+          var isUpdate = mode === 'update' && existing.some(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; });
+          var errors = isUpdate ? [] : (r._errors || []).filter(function (e) { return e.severity === 'error'; });
           var warnings = (r._errors || []).filter(function (e) { return e.severity !== 'error'; });
           var action;
           if (seen[key]) { action = 'reject'; errors.push({ field: 'transaction_number', message: 'Duplicate within file' }); }
           seen[key] = true;
           var match = existing.filter(function (x) { return C.normalizeKey(x.transaction_number) + '|' + x.year === key; })[0];
           if (!action) action = errors.length ? 'reject' : match ? (mode === 'update' ? 'update' : 'skip') : 'insert';
-          plan.push({ row: r, match: match, action: action, errors: errors, warnings: warnings });
+          var record = stripInternal(r), changes = [];
+          if (action === 'insert' || action === 'update') {
+            // Validate what will be stored: merged with the existing row and limited by the user's role.
+            if (action === 'update') record = C.mergeRecord(match, r, mapped.mapping);
+            record = C.derive(R.authorizeWrite(user, action === 'update' ? match : null, record));
+            if (action === 'update') {
+              changes = TX_FIELDS.filter(function (f) {
+                var a = match[f], b = record[f];
+                return String(a === null || a === undefined ? '' : a) !== String(b === null || b === undefined ? '' : b);
+              });
+              // An identical row is left alone, so its version and audit trail stay as they are.
+              if (!changes.length && !(r._malformed || []).length) action = 'skip';
+            }
+            var found = C.validateImport(record, r._malformed);
+            warnings = found.filter(function (e) { return e.severity !== 'error'; });
+            errors = action === 'skip' ? [] : found.filter(function (e) { return e.severity === 'error'; });
+            if (errors.length) action = 'reject';
+          }
+          plan.push({ row: r, record: record, changes: changes, match: match, action: action, errors: errors, warnings: warnings });
         });
         var summary = { insert: 0, update: 0, skip: 0, reject: 0, skippedNonData: mapped.rejected.length, unmappedColumns: unmapped };
         plan.forEach(function (p) { summary[p.action]++; });
         var preview = plan.map(function (p) {
-          var o = stripInternal(p.row); o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
+          var o = stripInternal(R.scopeRows(user, [p.record])[0] || p.record); o.source_row = p.row.source_row; o._changes = p.changes; o._action = p.action; o._errors = p.errors; o._warnings = p.warnings; o._flags = p.row._flags; return o;
         });
         if (!commit) return { summary: summary, preview: preview, nonData: mapped.rejected };
         var now = store.now(), done = { insert: 0, update: 0 };
         plan.forEach(function (p) {
           if (p.action !== 'insert' && p.action !== 'update') return;
-          var rec = R.authorizeWrite(user, p.match, stripInternal(p.row));
-          delete rec.source_no;
+          var rec = stripInternal(p.record);
+          delete rec.source_no; delete rec.source_row;
           rec.updated_at = now; rec.updated_by = user.email;
           if (p.action === 'update') {
             rec.id = p.match.id; rec.version = Number(p.match.version) + 1; rec.created_at = p.match.created_at; rec.created_by = p.match.created_by;
