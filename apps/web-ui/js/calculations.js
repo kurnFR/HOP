@@ -77,7 +77,7 @@ var SBSCalc = (function () {
     if (dots > 1 && commas <= 1) s = s.replace(/\./g, '').replace(',', '.');
     else if (commas > 1 && dots <= 1) s = s.replace(/,/g, '');
     else if (dots === 1 && commas === 1) s = s.indexOf('.') < s.indexOf(',') ? s.replace('.', '').replace(',', '.') : s.replace(',', '');
-    else if (commas === 1 && dots === 0) s = /,\d{3}$/.test(s) ? s.replace(',', '') : s.replace(',', '.');
+    else if (commas === 1 && dots === 0) s = /^-?[1-9]\d{0,2},\d{3}$/.test(s) ? s.replace(',', '') : s.replace(',', '.');
     var n = Number(s);
     return isFinite(n) ? n : null;
   }
