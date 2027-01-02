@@ -27,6 +27,13 @@ test('money uses dot thousands; shipment counts keep decimals', () => {
   assert.equal(C.parseNumber('1.500.000'), 1500000);
   assert.equal(C.parseNumber('0.500'), 0.5);
   assert.equal(C.parseDecimal('1.000'), 1);
+  assert.equal(C.parseNumber('156,000'), 156000);
+  assert.equal(C.parseNumber('156.000,50'), 156000.5);
+  assert.equal(C.parseNumber('156,000.50'), 156000.5);
+  assert.equal(C.parseNumber('0,500'), 0.5);
+  assert.equal(C.parseDecimal('0,500'), 0.5);
+  assert.equal(C.parseDecimal('0,125'), 0.125);
+  assert.equal(C.parseDecimal('1000,125'), 1000.125);
 });
 
 test('semicolon CSV is read; a file without transaction numbers is refused', () => {
